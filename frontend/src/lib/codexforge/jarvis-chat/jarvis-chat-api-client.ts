@@ -1,5 +1,6 @@
 import { JARVIS_CHAT_MAX_TURNS } from "./jarvis-chat-policy";
 import { isGmailMessageSource } from "../work-email/work-email-types";
+import { validNewsBriefTurn } from "./jarvis-news-brief";
 import {
   JARVIS_CHAT_AUDIT_EVENT_TYPES,
   JARVIS_CHAT_CONVERSATION_STATES,
@@ -343,7 +344,7 @@ function readTurn(value: unknown): JarvisChatTurn {
   const item = record(value);
   if (
     !item ||
-    !exact(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt", ...("brainRouting" in item ? ["brainRouting"] : [])]) ||
+    !exact(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt", ...["brainRouting", "newsBriefId"].filter(key => key in item)]) ||
     typeof item.turnId !== "string" ||
     !ID24.test(item.turnId) ||
     !positive(item.ordinal) ||
@@ -361,6 +362,8 @@ function readTurn(value: unknown): JarvisChatTurn {
   const envelope = readEnvelope(item.envelope);
   const runBinding = readBinding(item.runBinding, item.ownershipBindingId, envelope.requestDigest);
   const brainRouting = readBrainRouting(item.brainRouting);
+  const briefId = item.newsBriefId;
+  if ("newsBriefId" in item && !validNewsBriefTurn(briefId, item.state, assistantMessage?.text, runBinding !== null || brainRouting !== undefined)) malformed("Jarvis chat response contained an inconsistent news brief.");
   const failure = item.state === "failed" || item.state === "rejected";
   const memoryCompletion =
     brainRouting?.decision?.route === "memory" &&
@@ -372,7 +375,7 @@ function readTurn(value: unknown): JarvisChatTurn {
     (assistantMessage !== null && assistantMessage.createdAt !== item.updatedAt) ||
     (runBinding === null &&
       !["binding", "failed", "rejected"].includes(item.state) &&
-      !memoryCompletion) ||
+      !memoryCompletion && typeof briefId !== "string") ||
     (runBinding !== null && item.state === "binding") ||
     failure !== (typeof item.failureCode === "string" && typeof item.safeFailureMessage === "string") ||
     (item.failureCode !== null && (typeof item.failureCode !== "string" || !SAFE_CODE.test(item.failureCode))) ||
@@ -404,6 +407,7 @@ function readTurn(value: unknown): JarvisChatTurn {
     requestedAt: item.requestedAt,
     updatedAt: item.updatedAt,
     ...(brainRouting ? { brainRouting } : {}),
+    ...(briefId === null || typeof briefId === "string" ? { newsBriefId: briefId } : {}),
   };
 }
 

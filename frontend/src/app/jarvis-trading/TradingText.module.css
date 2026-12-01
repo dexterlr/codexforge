@@ -1,6 +1,20 @@
+.theme {
+  --shell-text-size: 1rem;
+  --shell-meta-size: 0.875rem;
+  --shell-target-size: 44px;
+  --shell-title-size: 2rem;
+  --shell-section-size: 1.375rem;
+  --shell-control-radius: 8px;
+  --shell-control-edge: #5b7282;
+  --shell-sunken: #0b141d;
+  --shell-accent-ink: #092c25;
+  --shell-accent-hover: #b1f2e3;
+  --shell-warning: #ffcf93;
+}
+
 .reading :is(p, label, small, summary, [role="status"], input, select, textarea),
 .reading .counter {
-  font-size: 1rem;
+  font-size: var(--shell-text-size);
   line-height: 1.55;
 }
 

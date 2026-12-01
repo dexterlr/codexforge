@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { MarketHeadline, MarketQuote, MarketScan } from "./market-scan-types";
+import { marketQuoteFreshUntil, type MarketHeadline, type MarketQuote, type MarketScan } from "./market-scan-types";
 
 const DAY = 86_400_000;
 const MAX_FEED_BYTES = 256 * 1024;
@@ -68,6 +68,16 @@ function calendarDay(raw: unknown, now: number): string {
   throw new FeedError("Provider returned an invalid observation date.");
 }
 
+function latestDailyValue<Row>(rows: Row[], now: number, date: (row: Row) => unknown, price: (row: Row) => number) {
+  if (!rows.length) throw new FeedError("No dated observation was available.");
+  const dated = rows.map(row => ({ row, day: calendarDay(date(row), now) }));
+  const observedAt = dated.reduce((latest, item) => item.day > latest ? item.day : latest, dated[0].day);
+  const newest = dated.filter(item => item.day === observedAt);
+  const value = price(newest[0].row);
+  if (newest.slice(1).some(item => price(item.row) !== value)) throw new FeedError("The provider reported conflicting values for the latest date.");
+  return { value, observedAt };
+}
+
 async function stockQuote(fetcher: Fetcher, now: number): Promise<MarketQuote> {
   const url = new URL("https://eodhd.com/api/eod/VTI.US");
   // The provider publishes this demonstration symbol without a customer account.
@@ -78,43 +88,51 @@ async function stockQuote(fetcher: Fetcher, now: number): Promise<MarketQuote> {
   }).toString();
   const rows: unknown = JSON.parse(await readFeed(url, fetcher));
   if (!Array.isArray(rows) || !rows.length) throw new FeedError("No recent daily close was available.");
-  const observedAt = calendarDay(rows[0]?.date, now);
+  const { observedAt, value } = latestDailyValue(rows, now, row => row?.date, row => positiveValue(row?.close));
   return {
     group: "stocks", symbol: "VTI", label: "Vanguard Total Stock Market ETF daily close",
-    value: positiveValue(rows[0]?.close), unit: "USD per share", observedAt, precision: "day",
+    value, unit: "USD per share", observedAt, precision: "day",
     source: "EODHD public demo", sourceUrl: "https://eodhd.com/financial-apis/api-for-historical-data-and-volumes",
-    stale: now - Date.parse(observedAt) > 5 * DAY,
+    stale: now > marketQuoteFreshUntil("day", observedAt),
   };
 }
 
 async function forexQuote(fetcher: Fetcher, now: number): Promise<MarketQuote> {
   const xml = await readFeed(ECB_FEED, fetcher);
-  const datedCube = /<Cube\s+time=['"]([^'"]+)['"]\s*>([\s\S]*?)<\/Cube>/.exec(xml);
-  const observedAt = calendarDay(datedCube?.[1], now);
-  const rates = new Map<string, string>();
-  for (const match of (datedCube?.[2] ?? "").matchAll(/<Cube\s+currency=['"]([A-Z]{3})['"]\s+rate=['"]([\d.]+)['"]\s*\/>/g)) {
-    rates.set(match[1], match[2]);
-  }
-  const value = positiveValue(rates.get("USD")) / positiveValue(rates.get("GBP"));
+  const cubes = Array.from(xml.matchAll(/<Cube\s+time=['"]([^'"]+)['"]\s*>([\s\S]*?)<\/Cube>/g));
+  const { observedAt, value } = latestDailyValue(cubes, now, cube => cube[1], cube => {
+    const rates = new Map<string, number>();
+    for (const match of cube[2].matchAll(/<Cube\s+currency=['"](USD|GBP)['"]\s+rate=['"]([\d.]+)['"]\s*\/>/g)) {
+      const rate = positiveValue(match[2]);
+      if (rates.has(match[1]) && rates.get(match[1]) !== rate) throw new FeedError("The provider reported conflicting currency rates.");
+      rates.set(match[1], rate);
+    }
+    return positiveValue(positiveValue(rates.get("USD")) / positiveValue(rates.get("GBP")));
+  });
   return {
     group: "fx", symbol: "GBP/USD", label: "Sterling to US dollar reference rate",
-    value: positiveValue(value), unit: "USD per GBP", observedAt, precision: "day",
+    value, unit: "USD per GBP", observedAt, precision: "day",
     source: "European Central Bank · EUR cross rate", sourceUrl: ECB_FEED,
-    stale: now - Date.parse(observedAt) > 5 * DAY,
+    stale: now > marketQuoteFreshUntil("day", observedAt),
   };
+}
+
+function parseUtcTime(raw: unknown): number {
+  if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(raw)) return NaN;
+  const time = Date.parse(raw);
+  // Date.parse normalizes impossible calendar days and 24:00 into the following day.
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === raw.slice(0, 19) ? time : NaN;
 }
 
 async function cryptoQuote(fetcher: Fetcher, now: number): Promise<MarketQuote> {
   const ticker = JSON.parse(await readFeed(COINBASE_TICKER, fetcher));
-  if (typeof ticker?.time !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(ticker.time)) {
-    throw new FeedError("The exchange omitted a valid trade timestamp.");
-  }
-  const tradedAt = Date.parse(ticker.time);
+  const tradedAt = parseUtcTime(ticker?.time);
   if (!Number.isFinite(tradedAt) || tradedAt > now + 60_000) throw new FeedError("The trade timestamp was invalid.");
+  const observedAt = new Date(tradedAt).toISOString();
   return {
     group: "crypto", symbol: "BTC/USD", label: "Bitcoin spot last trade",
-    value: positiveValue(ticker.price), unit: "USD per BTC", observedAt: new Date(tradedAt).toISOString(), precision: "time",
-    source: "Coinbase Exchange", sourceUrl: COINBASE_TICKER, stale: now - tradedAt > 15 * 60_000,
+    value: positiveValue(ticker.price), unit: "USD per BTC", observedAt, precision: "time",
+    source: "Coinbase Exchange", sourceUrl: COINBASE_TICKER, stale: now > marketQuoteFreshUntil("time", observedAt),
   };
 }
 
@@ -130,24 +148,53 @@ function rssValue(item: string, field: RegExp): string {
   });
 }
 
+const RSS_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function rssPublicationTime(date: string): number {
+  const parts = /^(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat),\s+)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d{2}:\d{2})(:\d{2})?\s+(GMT|UTC|UT|Z|[+-]\d{4})$/.exec(date);
+  if (!parts) return NaN;
+  const [, day, month, year, hoursMinutes, seconds, zone] = parts;
+  const monthNumber = RSS_MONTHS.indexOf(month) + 1;
+  if (!monthNumber) return NaN;
+  const wallTime = parseUtcTime(year + "-" + String(monthNumber).padStart(2, "0") + "-" + day.padStart(2, "0") +
+    "T" + hoursMinutes + (seconds ?? ":00") + "Z");
+  if (!/^[+-]/.test(zone)) return wallTime;
+  const offsetHours = Number(zone.slice(1, 3)), offsetMinutes = Number(zone.slice(3));
+  if (offsetHours > 23 || offsetMinutes > 59) return NaN;
+  const offset = (offsetHours * 60 + offsetMinutes) * (zone[0] === "+" ? 1 : -1);
+  return wallTime - offset * 60_000;
+}
+
 async function readHeadlines(feed: (typeof NEWS_FEEDS)[number], fetcher: Fetcher, now: number): Promise<MarketHeadline[]> {
   const rss = await readFeed(feed.url, fetcher);
+  if (!/<rss(?:\s|>)/.test(rss) || !/<\/rss\s*>/.test(rss)) throw new FeedError("The source did not return an RSS feed.");
   const items: MarketHeadline[] = [];
-  const seen = new Set<string>();
+  let validItems = 0;
   for (const match of rss.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     const item = match[1];
     const url = rssValue(item, /<link>([\s\S]*?)<\/link>/);
     // Return only direct publication links from this source. Never fetch the articles.
-    if (!feed.articleUrl.test(url) || seen.has(url)) continue;
+    if (!feed.articleUrl.test(url)) continue;
     const title = rssValue(item, /<title>([\s\S]*?)<\/title>/).replace(/\s+/g, " ").trim();
     const date = rssValue(item, /<pubDate>([\s\S]*?)<\/pubDate>/);
-    const time = Date.parse(date);
-    if (!title || title.length > 512 || !/ (GMT|Z)$/.test(date) || !Number.isFinite(time) || time > now || now - time > 30 * DAY) continue;
-    seen.add(url);
-    items.push({ title, url, publishedAt: new Date(time).toISOString(), source: feed.source });
+    const time = rssPublicationTime(date);
+    if (!title || !Number.isFinite(time) || time > now) continue;
+    validItems++;
+    if (now - time > 30 * DAY) continue;
+    const characters = Array.from(title);
+    items.push({
+      title: characters.length > 512 ? characters.slice(0, 511).join("") + "…" : title,
+      ...(characters.length > 512 && { titleTruncated: true }),
+      url, publishedAt: new Date(time).toISOString(), source: feed.source,
+    });
   }
-  if (!items.length) throw new FeedError("No dated releases were available in the past 30 days.");
-  return items.sort((left, right) => right.publishedAt.localeCompare(left.publishedAt)).slice(0, 3);
+  if (!validItems && (/<item\b/.test(rss) || !/<channel(?:\s|>)/.test(rss))) {
+    throw new FeedError("The source did not return readable dated releases.");
+  }
+  // Revised titles may share a publication link. Retain the most recent dated entry.
+  items.sort((left, right) => right.publishedAt.localeCompare(left.publishedAt));
+  const unique = new Map<string, MarketHeadline>();
+  for (const item of items) if (!unique.has(item.url)) unique.set(item.url, item);
+  return Array.from(unique.values()).slice(0, 3);
 }
 
 function issueMessage(error: unknown): string {
@@ -170,6 +217,10 @@ export async function readMarketScan(fetcher: Fetcher = fetch, now = Date.now())
     else newsIssues.push(NEWS_FEEDS[index].source + ". " + issueMessage(result.reason));
   });
   scan.headlines.sort((left, right) => right.publishedAt.localeCompare(left.publishedAt));
+  scan.newsCoverage = news.map((result, index) => ({
+    source: NEWS_FEEDS[index].source,
+    status: result.status === "fulfilled" ? "available" : "missing",
+  }));
   if (newsIssues.length) scan.issues.push({ feed: "news", message: newsIssues.join(" ") });
   return scan;
 }

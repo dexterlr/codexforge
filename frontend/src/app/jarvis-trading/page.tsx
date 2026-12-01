@@ -9,9 +9,10 @@ export const metadata: Metadata = {
 export default async function JarvisTradingWorkspacePage({
   searchParams,
 }: {
-  searchParams: Promise<{ conversation?: string | string[] }>;
+  searchParams: Promise<{ conversation?: string | string[]; brief?: string | string[] }>;
 }) {
-  const { conversation } = await searchParams;
+  const { conversation, brief } = await searchParams;
   const conversationId = typeof conversation === "string" && conversation ? conversation : null;
-  return <JarvisTradingWorkspacePageClient conversationId={conversationId} />;
+  const briefId = brief === undefined ? null : typeof brief === "string" ? brief : "";
+  return <JarvisTradingWorkspacePageClient conversationId={conversationId} briefId={briefId} />;
 }

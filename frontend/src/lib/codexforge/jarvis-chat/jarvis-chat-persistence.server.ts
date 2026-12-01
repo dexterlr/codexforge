@@ -1,5 +1,6 @@
 import "server-only";
 import { isGmailMessageSource } from "../work-email/work-email-types";
+import { validNewsBriefTurn } from "./jarvis-news-brief";
 
 import { assertCreatorJsonHasUniqueObjectKeys } from "@/lib/codexforge/creator/creator-contract.server";
 import {
@@ -343,7 +344,7 @@ function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
   const item = object(value);
   if (
     !item ||
-    !hasKeys(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt", ...("brainRouting" in item ? ["brainRouting"] : [])]) ||
+    !hasKeys(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt", ...["brainRouting", "newsBriefId"].filter(key => key in item)]) ||
     !hex(item.turnId, 24) ||
     item.ordinal !== ordinal ||
     !isJarvisChatTurnState(item.state) ||
@@ -357,6 +358,7 @@ function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
   if (user.createdAt !== item.requestedAt) invalidPersistence();
   const assistant = item.assistantMessage === null ? null : assertMessage(item.assistantMessage, "assistant");
   const brainRouting = assertBrainRouting(item.brainRouting);
+  if ("newsBriefId" in item && !validNewsBriefTurn(item.newsBriefId, item.state, assistant?.text, item.runBinding !== null || brainRouting !== undefined)) invalidPersistence();
   const envelope = object(item.envelope);
   if (
     !envelope ||
@@ -412,7 +414,7 @@ function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
   if (
     binding === null &&
     !["binding", "rejected", "failed"].includes(item.state as string) &&
-    !memoryCompletion
+    !memoryCompletion && typeof item.newsBriefId !== "string"
   ) invalidPersistence();
   if (binding !== null && item.state === "binding") invalidPersistence();
   if ((item.state === "succeeded") !== (assistant !== null)) invalidPersistence();
@@ -956,6 +958,7 @@ function assertImmutableTurnCore(previous: JarvisChatTurn, next: JarvisChatTurn)
     next.brainRouting?.decision !== undefined &&
     previous.brainRouting.turnKey === next.brainRouting.turnKey &&
     previous.brainRouting.mode === next.brainRouting.mode;
+  if ((previous.newsBriefId === undefined) !== (next.newsBriefId === undefined)) invalidPersistence();
   if (
     previous.turnId !== next.turnId ||
     previous.ordinal !== next.ordinal ||

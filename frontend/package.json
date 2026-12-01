@@ -12,6 +12,8 @@
         "lint": "eslint .",
         "typecheck": "tsc --noEmit",
         "test": "npm run typecheck && node --test ./src/lib/codexforge/jarvis-chat/jarvis-chat-envelope.test.cjs ./src/lib/codexforge/jarvis-chat/jarvis-chat-local-model-selection.test.cjs ./src/lib/codexforge/jarvis-chat/jarvis-chat-brain-routing.test.cjs ./src/lib/codexforge/chatgpt/accounts.test.cjs ./src/lib/codexforge/chatgpt/expert-review.test.cjs ./src/lib/codexforge/chatgpt/brain-teacher-policy.test.cjs ./src/lib/codexforge/chatgpt/brain-chat-router.test.cjs ./scripts/smoke-codexforge-brain-route-memory.cjs",
+        "test:trading:offline": "node --test --test-concurrency=1 src/app/jarvis-trading/simulator/simulator-ledger.test.cjs src/lib/codexforge/jarvis-chat/jarvis-chat-local-model-selection.test.cjs src/lib/codexforge/jarvis-chat/jarvis-news-brief.test.cjs src/lib/codexforge/trading-research/brief-chat-evidence.test.cjs src/lib/codexforge/trading-research/brief-history.test.cjs src/lib/codexforge/trading-research/daily-brief.test.cjs src/lib/codexforge/trading-research/daily-brief-scheduler.test.cjs src/lib/codexforge/trading-research/hypothesis-replay.test.cjs src/lib/codexforge/trading-research/hypothesis-store.test.cjs src/lib/codexforge/trading-research/live-account-credentials.test.cjs src/lib/codexforge/trading-research/trading212-live-account.test.cjs scripts/smoke-codexforge-market-scan.cjs scripts/smoke-codexforge-trading212-practice.cjs",
+        "test:trading:browser": "node scripts/run-trading-browser.cjs",
         "check": "npm run lint && npm run typecheck",
         "clean": "rimraf .next",
         "rebuild": "npm run clean && npm run build",
@@ -37,6 +39,7 @@
         "@types/react-dom": "^19",
         "eslint": "^9",
         "eslint-config-next": "16.1.6",
+        "playwright-core": "1.62.1",
         "rimraf": "^5",
         "typescript": "^5"
     }

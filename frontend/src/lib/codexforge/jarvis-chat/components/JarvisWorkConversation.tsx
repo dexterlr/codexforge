@@ -13,6 +13,7 @@ import type {
   JarvisChatConversation,
   JarvisChatTurnState,
 } from "../jarvis-chat-types";
+import { SavedNewsBriefReply } from "./SavedNewsBriefReply";
 import { plainWorkText, WorkReplyText } from "./WorkReplyText";
 import { JarvisWorkReminder } from "./JarvisWorkReminder";
 import type { SimilarWorkReminder } from "../../brain/learning/similar-work";
@@ -97,7 +98,7 @@ function WorkUserText({ text, source }: { text: string; source?: GmailMessageSou
   );
 }
 
-function WorkReply({ text }: { text: string }) {
+function WorkReply({ text, briefId }: { text: string; briefId?: string | null }) {
   const [feedback, setFeedback] = useState("");
 
   useEffect(() => {
@@ -117,7 +118,7 @@ function WorkReply({ text }: { text: string }) {
 
   return (
     <>
-      <div><WorkReplyText text={text} /></div>
+      <div>{briefId ? <SavedNewsBriefReply text={text} briefId={briefId} /> : <WorkReplyText text={text} />}</div>
       <div className={styles.replyActions}>
         <button type="button" onClick={copyReply}>Copy reply</button>
         <span role="status">{feedback}</span>
@@ -217,9 +218,9 @@ export function JarvisWorkConversation(props: Props) {
                   <article ref={turn.turnId === current?.turnId ? latestReply : undefined} className={styles.reply} aria-label="Jarvis reply">
                     <header className={styles.replyHeading}>
                       <h3><span className={styles.monogram} aria-hidden="true">J</span>Jarvis</h3>
-                      <RecordedModel model={turn.runBinding?.runtimeModel ?? null} />
+                      {turn.newsBriefId ? <span className={styles.model}>Market news brief</span> : <RecordedModel model={turn.runBinding?.runtimeModel ?? null} />}
                     </header>
-                    <WorkReply text={turn.assistantMessage.text} />
+                    <WorkReply text={turn.assistantMessage.text} briefId={turn.newsBriefId} />
                   </article>
                 ) : (
                   <p className={styles.turnUpdate}>

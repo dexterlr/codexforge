@@ -9,11 +9,31 @@ import {
 import styles from "./simulator.module.css";
 import { LedgerTransfer } from "./LedgerTransfer";
 
-const gbp = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
-const money = (pence: number) => gbp.format(pence / 100);
+const wholePounds = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0 });
+function money(pence: number) {
+  // Keep the final two digits as integer pence even at large simulated balances.
+  const absolute = Math.abs(pence);
+  const pennies = absolute % 100;
+  const pounds = (absolute - pennies) / 100;
+  return (pence < 0 ? "-£" : "£") + wholePounds.format(pounds) + "." + String(pennies).padStart(2, "0");
+}
 const serverSnapshot = () => undefined;
 const fillColumns = ["Sample", "Trade", "Shares", "Price", "Fee", "Cash change", "Cash after", "Trader Builder"];
+const fillsPerPage = 25;
 const TraderBuilderChat = dynamic(() => import("../TraderBuilderChat").then((module) => module.TraderBuilderChat));
+
+const sizeDraftKey = "jarvis.offline-trading.order-size.v1";
+const initialSize = { useBudget: false, quantity: "1", budget: "" };
+function readSizeDraft(): typeof initialSize {
+  if (typeof window === "undefined") return initialSize;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(sizeDraftKey) ?? "null");
+    if (saved && typeof saved.useBudget === "boolean" && typeof saved.quantity === "string" && typeof saved.budget === "string") {
+      return { useBudget: saved.useBudget, quantity: saved.quantity, budget: saved.budget };
+    }
+  } catch { /* The form remains usable when browser session storage is unavailable. */ }
+  return initialSize;
+}
 
 function sizeForBudget(input: string, price: number, cash: number) {
   const pounds = input.trim().replace(/^£\s*/, "");
@@ -44,17 +64,26 @@ export function OfflineSimulator() {
     if (raw === undefined) return null;
     try { return accountFrom(raw); } catch { return null; }
   }, [raw]);
-  const [quantity, setQuantity] = useState("1");
-  const [useBudget, setUseBudget] = useState(false);
-  const [budget, setBudget] = useState("");
+  const [size, setSize] = useState(readSizeDraft);
+  const { quantity, useBudget, budget } = size;
+  const [sizeChanged, setSizeChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
   const tradeButton = useRef<HTMLButtonElement>(null);
   const touchedTrade = useRef<HTMLButtonElement | null>(null);
   const summary = useRef<HTMLElement>(null);
-  const [review, setReview] = useState<string | null>(null);
-  const reviewTrigger = useRef<HTMLButtonElement | null>(null);
+  const [review, setReview] = useState<{ question: string; fillIndex: number } | null>(null);
+  // Null follows the newest fills. An explicit page stays put when another tab trades.
+  const [historyPage, setHistoryPage] = useState<number | null>(null);
+
+  function changeSize(patch: Partial<typeof initialSize>) {
+    const next = { ...size, ...patch };
+    setSize(next);
+    setSizeChanged(false);
+    // Save at input time so a remount or immediate reload keeps the last entered size in this tab.
+    try { sessionStorage.setItem(sizeDraftKey, JSON.stringify(next)); } catch { /* Keep the current draft in memory. */ }
+  }
 
   async function submit(action: Action) {
     if (pending.current || !account || raw === undefined) return;
@@ -80,6 +109,10 @@ export function OfflineSimulator() {
   const gross = shares * price;
   const net = holding ? gross - fee : gross + fee;
   const affordable = account !== null && (holding || net <= account.cash);
+  const fillCount = account?.fills.length ?? 0;
+  const lastPage = Math.max(0, Math.ceil(fillCount / fillsPerPage) - 1);
+  const shownPage = Math.min(historyPage ?? lastPage, lastPage);
+  const start = shownPage * fillsPerPage;
 
   return (
     <main className={styles.page}
@@ -126,20 +159,34 @@ export function OfflineSimulator() {
             </div>
             <form onSubmit={(event) => {
               event.preventDefault();
+              if (pending.current) return;
+              if (!holding) {
+                const form = new FormData(event.currentTarget);
+                const visibleBudget = form.get("buy-size") === "budget";
+                const entered = form.get(visibleBudget ? "budget" : "quantity");
+                if (visibleBudget !== useBudget || entered !== (useBudget ? budget : quantity)) {
+                  // Browser form restoration can change the input without firing onChange.
+                  const patch = typeof entered === "string" ? (visibleBudget ? { budget: entered } : { quantity: entered }) : {};
+                  changeSize({ ...patch, useBudget: visibleBudget });
+                  setSizeChanged(true);
+                  return;
+                }
+              }
+              setSizeChanged(false);
               if (validSize && affordable) void submit(holding ? { kind: "sell" } : { kind: "buy", shares });
             }}>
               {holding ? <p>The position cost {money(account.costBasis)} including the entry fee.</p> : <>
                 <fieldset className={styles.sizeMode} disabled={busy}>
                   <legend>Size your buy</legend>
-                  <label><input type="radio" name="buy-size" checked={!useBudget} onChange={() => setUseBudget(false)} />Shares</label>
-                  <label><input type="radio" name="buy-size" checked={useBudget} onChange={() => setUseBudget(true)} />Cash budget</label>
+                  <label><input type="radio" name="buy-size" value="shares" checked={!useBudget} onChange={() => changeSize({ useBudget: false })} />Shares</label>
+                  <label><input type="radio" name="buy-size" value="budget" checked={useBudget} onChange={() => changeSize({ useBudget: true })} />Cash budget</label>
                 </fieldset>
                 {useBudget ? <label>Buy budget in pounds
-                  <input type="text" inputMode="decimal" placeholder="e.g. 50.00" value={budget} disabled={busy}
-                    aria-describedby="budget-preview" onChange={(event) => setBudget(event.target.value)} />
+                  <input type="text" name="budget" inputMode="decimal" placeholder="e.g. 50.00" value={budget} disabled={busy}
+                    aria-describedby="budget-preview" onChange={(event) => changeSize({ budget: event.target.value })} />
                 </label> : <label>Number of shares
-                  <input type="number" min="1" step="1" disabled={busy} value={quantity}
-                    onChange={(event) => setQuantity(event.target.value)} />
+                  <input type="number" name="quantity" min="1" step="1" disabled={busy} value={quantity}
+                    onChange={(event) => changeSize({ quantity: event.target.value })} />
                 </label>}
               </>}
               {validSize ? (
@@ -150,9 +197,11 @@ export function OfflineSimulator() {
                 </p>
               ) : !budgetQuote && <p>Enter a positive whole number of shares.</p>}
               {budgetQuote && <p id="budget-preview" aria-live="polite">{budgetQuote.message}</p>}
+              {sizeChanged && <p role="alert">Your order size changed. Review the updated total before opening the position.</p>}
               {validSize && !affordable && <p>The purchase including its fee exceeds your virtual cash.</p>}
               {/* A press begun on one quote or position must end on that same control. */}
-              <button ref={tradeButton} key={`${account.step}:${account.fills.length}`} className={styles.primary} type="submit" disabled={busy || !validSize || !affordable}>
+              <button ref={tradeButton} key={`${account.step}:${account.fills.length}`} className={styles.primary} type="submit"
+                onClick={event => { if (event.detail > 1) event.preventDefault(); }} disabled={busy || !validSize || !affordable}>
                 {holding ? "Close virtual position" : "Open virtual position"}
               </button>
             </form>
@@ -167,18 +216,27 @@ export function OfflineSimulator() {
           </section>
           <section className={styles.card} aria-labelledby="history-title">
             <h2 id="history-title">Trade history</h2>
+            {fillCount > fillsPerPage && <nav aria-label="Trade history pages" className={styles.historyNav}>
+              <p aria-live="polite">Trades {start + 1}–{Math.min(start + fillsPerPage, fillCount)} of {fillCount}</p>
+              <div className={styles.row}>
+                <button type="button" disabled={shownPage === 0} onClick={() => setHistoryPage(0)}>First trades</button>
+                <button type="button" disabled={shownPage === 0} onClick={() => setHistoryPage(shownPage - 1)}>Older trades</button>
+                <button type="button" disabled={shownPage === lastPage} onClick={() => setHistoryPage(shownPage + 1 === lastPage ? null : shownPage + 1)}>Newer trades</button>
+                <button type="button" disabled={shownPage === lastPage} onClick={() => setHistoryPage(null)}>Latest trades</button>
+              </div>
+            </nav>}
             {account.fills.length === 0 ? <p>Your first trade will appear here.</p> : (
               <div className={styles.scroll}><table aria-label="Trade history" role="table">
                 <thead role="rowgroup"><tr role="row">{fillColumns.map((label) => <th key={label} scope="col" role="columnheader">{label}</th>)}</tr></thead>
-                <tbody role="rowgroup">{account.fills.map((fill, index) => (
-                  <tr key={index} role="row">
+                <tbody role="rowgroup">{account.fills.slice(start, start + fillsPerPage).map((fill, offset) => (
+                  <tr key={start + offset} role="row">
                     {[fill.sample, fill.side, fill.shares, money(fill.price), money(fee), money(fill.cashChange), money(fill.cashAfter)].map((value, column) => (
                       <td key={fillColumns[column]} role="cell" data-label={fillColumns[column]}>{value}</td>
                     ))}
                     <td role="cell">{fill.side === "Sell" && (
-                      <button type="button" disabled={review !== null} onClick={(event) => {
-                        reviewTrigger.current = event.currentTarget;
-                        setReview(reviewQuestion(account.fills[index - 1], fill));
+                      <button type="button" id={"review-offline-fill-" + (start + offset)} disabled={review !== null} onClick={() => {
+                        const fillIndex = start + offset;
+                        setReview({ question: reviewQuestion(account.fills[fillIndex - 1], fill), fillIndex });
                       }}>Draft question</button>
                     )}</td></tr>
                 ))}</tbody>
@@ -186,9 +244,11 @@ export function OfflineSimulator() {
             )}
           </section>
           {review !== null && <TraderBuilderChat conversationId={null} simulatorReview={{
-            initialDraft: review, onClose: () => {
+            initialDraft: review.question, onClose: () => {
+              const returnPage = Math.floor(review.fillIndex / fillsPerPage);
+              setHistoryPage(returnPage === lastPage ? null : returnPage);
               setReview(null);
-              requestAnimationFrame(() => reviewTrigger.current?.focus());
+              requestAnimationFrame(() => document.getElementById("review-offline-fill-" + review.fillIndex)?.focus());
             },
           }} />}
           {raw !== undefined && <LedgerTransfer raw={raw} money={money} />}

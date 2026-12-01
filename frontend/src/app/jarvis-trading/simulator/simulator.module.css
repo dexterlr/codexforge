@@ -1,29 +1,32 @@
-.page { max-width: 960px; margin: 0 auto; padding: clamp(20px, 5vw, 52px) 20px; color: #e8f3fa; }
-.page > a { color: #86e8dc; }
-.page h1 { margin: 20px 0 8px; font-size: clamp(28px, 5vw, 44px); }
-.page h2 { margin: 0; font-size: 1.2rem; }
+.page { composes: theme from "../TradingText.module.css"; max-width: 960px; margin: 0 auto; padding: clamp(20px, 5vw, 52px) 20px; color: var(--shell-ink); }
+.page > a { color: var(--shell-accent); text-decoration: underline; text-underline-offset: 0.15em; }
+.page h1 { margin: 20px 0 8px; font-size: var(--shell-title-size); }
+.page h2 { margin: 0; font-size: var(--shell-section-size); }
 .page p { line-height: 1.55; }
-.card { margin-top: 16px; padding: clamp(16px, 3vw, 24px); border: 1px solid #304656; border-radius: 12px; background: #0b1928; }
+.card { margin-top: 16px; padding: clamp(16px, 3vw, 24px); border: 1px solid var(--shell-edge); border-radius: var(--shell-radius); background: var(--shell-surface); }
 .figures { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 0; }
-.figures dt { color: #abc4cf; }
-.figures dd { margin: 3px 0 0; font-size: 1.3rem; font-weight: 650; }
+.figures dt { color: var(--shell-muted); }
+.figures dd { margin: 3px 0 0; font-size: 1.3rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0 18px; }
+.historyNav p { margin-bottom: 0; }
+.historyNav .row { gap: 8px; }
 .page label { display: grid; width: fit-content; gap: 5px; }
-.page input, .page button { min-height: 44px; border: 1px solid #48616f; border-radius: 8px; padding: 8px 12px; background: #132736; color: inherit; font: inherit; }
-.page input { width: 9rem; }
+.page input, .page button { min-height: var(--shell-target-size); border: 1px solid var(--shell-control-edge); border-radius: var(--shell-control-radius); padding: 8px 12px; background: var(--shell-surface-raised); color: inherit; font: inherit; }
+.page input { width: 9rem; background: var(--shell-sunken); }
 .sizeMode { border: 0; margin: 0 0 12px; padding: 0; }
 .sizeMode legend { padding: 0; }
-.sizeMode label { display: inline-flex; align-items: center; margin-right: 1rem; min-height: 44px; cursor: pointer; }
-.sizeMode input[type="radio"] { width: 1rem; min-height: auto; margin: 0 2px 0 0; accent-color: #5eead4; }
+.sizeMode label { display: inline-flex; align-items: center; margin-right: 1rem; min-height: var(--shell-target-size); cursor: pointer; }
+.sizeMode input[type="radio"] { width: 1rem; min-height: auto; margin: 0 2px 0 0; accent-color: var(--shell-accent); }
 .page .fileLabel { margin: 1rem 0; max-width: 100%; }
 .page input[type="file"] { width: 100%; max-width: 24rem; }
 .page button { cursor: pointer; }
-.page .primary { background: #5eead4; color: #052025; font-weight: 700; }
+.page .primary { border-color: var(--shell-accent); background: var(--shell-accent); color: var(--shell-accent-ink); font-weight: 700; }
+.page .primary:hover:enabled { border-color: var(--shell-accent-hover); background: var(--shell-accent-hover); }
 .page button:disabled { opacity: .55; cursor: default; }
-.page :focus-visible { outline: 2px solid #90ffed; outline-offset: 3px; }
+.page :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .scroll { container-type: inline-size; overflow-x: auto; }
 .page table { width: 100%; border-collapse: collapse; margin-top: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.page th, .page td { padding: 9px 8px; text-align: right; border-bottom: 1px solid #304656; }
+.page th, .page td { padding: 9px 8px; text-align: right; border-bottom: 1px solid var(--shell-edge); }
 .page th:first-child, .page td:first-child { text-align: left; }
 .card p, .card li { overflow-wrap: anywhere; }
 
@@ -36,15 +39,16 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 16px;
     padding: 12px;
-    border: 1px solid #304656;
-    border-radius: 8px;
+    border: 1px solid var(--shell-edge);
+    border-radius: var(--shell-control-radius);
+    background: var(--shell-surface-raised);
   }
   .scroll td { padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
   .scroll td[data-label]::before {
     display: block;
     content: attr(data-label) / "";
-    color: #abc4cf;
-    font-size: .9375rem;
+    color: var(--shell-muted);
+    font-size: var(--shell-meta-size);
     line-height: 1.5;
   }
   .scroll td:last-child { grid-column: 1 / -1; }
