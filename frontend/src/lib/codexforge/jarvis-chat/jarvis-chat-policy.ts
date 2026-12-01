@@ -5,6 +5,7 @@ import {
   JARVIS_CHAT_MUTATION_ACTIONS,
   JARVIS_CHAT_TURN_STATES,
   type JarvisChatActionInput,
+  type JarvisChatBrainMode,
   type JarvisChatContextMode,
   type JarvisChatCreateConversationInput,
 } from "./jarvis-chat-types";
@@ -122,13 +123,13 @@ function optionalGmailSource(input: Record<string, unknown>): { gmailSource?: Gm
 
 function optionalBrainMode(
   input: Record<string, unknown>
-): { brainMode?: "off" | "on" } {
+): { brainMode?: JarvisChatBrainMode } {
   if (!("brainMode" in input)) return {};
-  if (input.brainMode !== "off" && input.brainMode !== "on") {
+  if (input.brainMode !== "off" && input.brainMode !== "on" && input.brainMode !== "local-only") {
     throw new JarvisChatPolicyError(
       400,
       "invalid_request",
-      "Choose whether Brain routing is on or off for this turn."
+      "Choose on, off, or local-only for Brain routing on this turn."
     );
   }
   return { brainMode: input.brainMode };

@@ -276,7 +276,7 @@ function readBrainRouting(value: unknown): JarvisChatTurn["brainRouting"] {
   if (
     !item ||
     !exact(item, ["mode", "turnKey", "decision", "resultOrigin"]) ||
-    item.mode !== "on" ||
+    (item.mode !== "on" && item.mode !== "local-only") ||
     typeof item.turnKey !== "string" ||
     !DIGEST.test(item.turnKey) ||
     (item.resultOrigin !== null &&
@@ -289,7 +289,7 @@ function readBrainRouting(value: unknown): JarvisChatTurn["brainRouting"] {
       malformed("Jarvis chat response contained premature Brain result provenance.");
     }
     return {
-      mode: "on",
+      mode: item.mode,
       turnKey: item.turnKey,
       decision: null,
       resultOrigin: null,
@@ -308,6 +308,7 @@ function readBrainRouting(value: unknown): JarvisChatTurn["brainRouting"] {
     (decision.outputTokens !== null && !nonnegative(decision.outputTokens))
   ) malformed("Jarvis chat response contained an invalid Brain decision.");
   if (
+    (item.mode === "local-only" && decision.route === "teacher") ||
     (decision.route === "memory" &&
       (decision.answer === null ||
         decision.teacherModel !== null ||
@@ -323,7 +324,7 @@ function readBrainRouting(value: unknown): JarvisChatTurn["brainRouting"] {
         (item.resultOrigin !== null && item.resultOrigin !== "brain-teacher-guided-local")))
   ) malformed("Jarvis chat response crossed its Brain route provenance.");
   return {
-    mode: "on",
+    mode: item.mode,
     turnKey: item.turnKey,
     decision: {
       route: decision.route,

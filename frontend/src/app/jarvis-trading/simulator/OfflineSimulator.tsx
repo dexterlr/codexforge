@@ -50,6 +50,8 @@ export function OfflineSimulator() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
+  const tradeButton = useRef<HTMLButtonElement>(null);
+  const touchedTrade = useRef<HTMLButtonElement | null>(null);
   const summary = useRef<HTMLElement>(null);
   const [review, setReview] = useState<string | null>(null);
   const reviewTrigger = useRef<HTMLButtonElement | null>(null);
@@ -80,7 +82,23 @@ export function OfflineSimulator() {
   const affordable = account !== null && (holding || net <= account.cash);
 
   return (
-    <main className={styles.page}>
+    <main className={styles.page}
+      onPointerDownCapture={(event) => {
+        if (event.pointerType === "touch" && event.isPrimary) {
+          touchedTrade.current = event.target === tradeButton.current ? tradeButton.current : null;
+        }
+      }}
+      onClickCapture={(event) => {
+        // Chrome may deliver the tap's click to a different element after a ledger update.
+        const click = event.nativeEvent;
+        if (!("pointerType" in click) || click.pointerType !== "touch" || event.detail === 0) return;
+        const start = touchedTrade.current;
+        touchedTrade.current = null;
+        if ((start || event.target === tradeButton.current) && start !== event.target) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}>
       <Link href="/jarvis-trading" prefetch={false}>← Trading</Link>
       <h1>Offline trading simulator</h1>
       <p>Start with {money(openingCash)} in virtual cash. SAMPLE is a fictional share with four repeating prices.
@@ -133,7 +151,8 @@ export function OfflineSimulator() {
               ) : !budgetQuote && <p>Enter a positive whole number of shares.</p>}
               {budgetQuote && <p id="budget-preview" aria-live="polite">{budgetQuote.message}</p>}
               {validSize && !affordable && <p>The purchase including its fee exceeds your virtual cash.</p>}
-              <button className={styles.primary} type="submit" disabled={busy || !validSize || !affordable}>
+              {/* A press begun on one quote or position must end on that same control. */}
+              <button ref={tradeButton} key={`${account.step}:${account.fills.length}`} className={styles.primary} type="submit" disabled={busy || !validSize || !affordable}>
                 {holding ? "Close virtual position" : "Open virtual position"}
               </button>
             </form>

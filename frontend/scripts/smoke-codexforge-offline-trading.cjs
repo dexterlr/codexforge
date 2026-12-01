@@ -29,10 +29,10 @@ async function checkFills(page, expected) {
   }
 }
 
-async function withOfflineAccount(run) {
+async function withOfflineAccount(run, browserOptions = {}) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const context = await browser.newContext({ serviceWorkers: "block" });
+    const context = await browser.newContext({ ...browserOptions, serviceWorkers: "block" });
     const simulatorRequests = [];
     const writes = [];
     await context.route("**/*", async (route) => {
@@ -109,6 +109,197 @@ test("offline trade reconciles on the Trading screen after reopening", { timeout
     await checkFills(page, [buy, sell]);
     await checkFigure(page, "Realised P&L", "£2.30");
     await checkFigure(page, "Open P&L", "£0.00");
+  });
+});
+
+test("a rapid buy, back, forward and reload preserve one fill, and a later identical buy succeeds", { timeout: 90_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const buyer = await context.newPage();
+    const observer = await context.newPage();
+    await observer.goto(simulator);
+    await checkFigure(observer, "Virtual cash", "£100.00");
+    await buyer.goto(trading);
+    await buyer.getByRole("link", { name: "Open offline simulator" }).click();
+    await buyer.getByLabel("Number of shares").fill("4");
+    await buyer.getByRole("button", { name: "Open virtual position" }).dblclick({ delay: 40 });
+    await buyer.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    for (const tab of [buyer, observer]) {
+      await checkFills(tab, [buy]);
+      await checkFigure(tab, "Virtual cash", "£49.75");
+    }
+
+    await buyer.goBack();
+    await buyer.waitForURL(trading);
+    await buyer.goForward();
+    await buyer.waitForURL(simulator);
+    await checkFills(buyer, [buy]);
+    await buyer.reload();
+    await checkFigure(buyer, "Open position", "4 shares");
+    await checkFills(buyer, [buy]);
+
+    const samePriceSale = ["1", "Sell", "4", "£12.50", "£0.25", "£49.75", "£99.50"];
+    const secondBuy = ["1", "Buy", "4", "£12.50", "£0.25", "-£50.25", "£49.25"];
+    await buyer.getByRole("button", { name: "Close virtual position" }).click();
+    await checkFills(observer, [buy, samePriceSale]);
+    await buyer.getByLabel("Number of shares").fill("4");
+    await buyer.getByRole("button", { name: "Open virtual position" }).focus();
+    await buyer.keyboard.down("Enter");
+    await checkFills(observer, [buy, samePriceSale, secondBuy]);
+    // Repeat keydown during the original key hold, after the first buy finished.
+    await buyer.keyboard.down("Enter");
+    await buyer.keyboard.down("Enter");
+    await buyer.keyboard.up("Enter");
+    await buyer.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    await buyer.close();
+    const reopened = await context.newPage();
+    await reopened.goto(simulator);
+    for (const tab of [reopened, observer]) {
+      await checkFills(tab, [buy, samePriceSale, secondBuy]);
+      await checkFigure(tab, "Virtual cash", "£49.25");
+      await checkFigure(tab, "Open position", "4 shares");
+    }
+  });
+});
+
+test("releasing a held buy key after another tab buys cannot close its position", { timeout: 60_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const buyer = await context.newPage();
+    const other = await context.newPage();
+    for (const tab of [buyer, other]) {
+      await tab.goto(simulator);
+      await tab.getByLabel("Number of shares").fill("4");
+    }
+    await other.getByRole("button", { name: "Open virtual position" }).focus();
+    await other.keyboard.down("Space");
+    await buyer.getByRole("button", { name: "Open virtual position" }).click();
+    await other.getByRole("button", { name: "Close virtual position" }).waitFor();
+    await other.keyboard.up("Space");
+    await other.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    for (const tab of [other, buyer]) {
+      assert.deepEqual(await tab.getByRole("table", { name: "Trade history" }).locator("tbody tr td:nth-child(2)").allTextContents(), ["Buy"]);
+      await checkFills(tab, [buy]);
+      await checkFigure(tab, "Virtual cash", "£49.75");
+    }
+  });
+});
+
+test("a buy gesture begun at an old quote cannot buy at the next sample price", { timeout: 60_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const reviewer = await context.newPage();
+    const driver = await context.newPage();
+    await driver.goto(simulator);
+    await checkFigure(driver, "Virtual cash", "£100.00");
+    await reviewer.goto(simulator);
+    await reviewer.getByRole("radio", { name: "Cash budget" }).check();
+    await reviewer.getByLabel("Buy budget in pounds").fill("50.25");
+    await reviewer.getByText("Total cost £50.25", { exact: true }).waitFor();
+    const open = reviewer.getByRole("button", { name: "Open virtual position" });
+    await open.scrollIntoViewIfNeeded();
+    const button = await open.boundingBox();
+    await reviewer.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await reviewer.mouse.down();
+    await driver.getByRole("button", { name: "Next sample price" }).click();
+    await reviewer.getByText("Total cost £39.85", { exact: true }).waitFor();
+    await reviewer.mouse.up();
+    await reviewer.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    assert.equal(await reviewer.getByRole("table", { name: "Trade history" }).count(), 0, "Releasing the old quote cannot spend cash");
+    await checkFigure(reviewer, "Virtual cash", "£100.00");
+    await open.click();
+    await checkFigure(driver, "Virtual cash", "£60.15");
+    await reviewer.reload();
+    for (const tab of [reviewer, driver]) {
+      await checkFills(tab, [["2", "Buy", "3", "£13.20", "£0.25", "-£39.85", "£60.15"]]);
+      await checkFigure(tab, "Virtual cash", "£60.15");
+    }
+  });
+});
+
+async function withMobileTrade(run) {
+  await withOfflineAccount(async (context) => {
+    const driver = await context.newPage();
+    const phone = await context.newPage();
+    for (const page of [driver, phone]) {
+      await page.goto(simulator);
+      await checkFigure(page, "Virtual cash", "£100.00");
+    }
+    const input = await context.newCDPSession(phone);
+    async function hold(button) {
+      await button.scrollIntoViewIfNeeded();
+      const box = await button.boundingBox();
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    }
+    async function release() {
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      // Include Chrome's delayed compatibility click before checking for an unwanted fill.
+      await phone.waitForTimeout(500);
+      await phone.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    }
+    await run({ phone, driver, hold, release });
+  }, { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+}
+
+test("mobile held touch across a price change requires a fresh tap at the new quote", { timeout: 60_000 }, async () => {
+  await withMobileTrade(async ({ phone, driver, hold, release }) => {
+    const buyButton = phone.getByRole("button", { name: "Open virtual position" });
+    await hold(buyButton);
+    await driver.getByRole("button", { name: "Next sample price" }).click();
+    await phone.getByText("Total cost £13.45", { exact: true }).waitFor();
+    await release();
+    assert.equal(await phone.getByRole("table", { name: "Trade history" }).count(), 0, "Releasing the old tap must leave the ledger empty");
+    await checkFigure(phone, "Virtual cash", "£100.00");
+    await buyButton.tap();
+    const bought = ["2", "Buy", "1", "£13.20", "£0.25", "-£13.45", "£86.55"];
+    await checkFills(driver, [bought]);
+
+    // Screen-reader-style default action on the accessible button, without pointer events.
+    await phone.getByRole("button", { name: "Close virtual position" }).evaluate(button => button.click());
+    const sold = ["2", "Sell", "1", "£13.20", "£0.25", "£12.95", "£99.50"];
+    await checkFills(driver, [bought, sold]);
+    await buyButton.press("Space");
+    const repurchase = ["2", "Buy", "1", "£13.20", "£0.25", "-£13.45", "£86.05"];
+    await checkFills(driver, [bought, sold, repurchase]);
+
+    const errors = [];
+    phone.on("pageerror", error => errors.push(error.message));
+    await phone.getByRole("button", { name: "Close virtual position" }).evaluate(button => {
+      const original = Object.getOwnPropertyDescriptor(window, "PointerEvent");
+      try {
+        delete window.PointerEvent;
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+      } finally {
+        Object.defineProperty(window, "PointerEvent", original);
+      }
+    });
+    await checkFills(driver, [bought, sold, repurchase, ["2", "Sell", "1", "£13.20", "£0.25", "£12.95", "£99.00"]]);
+    assert.deepEqual(errors, [], "A compatibility click can activate the control without a PointerEvent global");
+  });
+});
+
+test("mobile held touch cannot act on a position opened or replaced by another tab", { timeout: 60_000 }, async () => {
+  await withMobileTrade(async ({ phone, driver, hold, release }) => {
+    const open = "Open virtual position";
+    const close = "Close virtual position";
+    const action = (page, name) => page.getByRole("button", { name });
+    const first = ["1", "Buy", "1", "£12.50", "£0.25", "-£12.75", "£87.25"];
+    await hold(action(phone, open));
+    await action(driver, open).click();
+    await action(phone, close).waitFor();
+    await release();
+    await checkFills(phone, [first]);
+
+    await hold(action(phone, close));
+    await action(driver, close).click();
+    await action(driver, open).click();
+    const history = [first, ["1", "Sell", "1", "£12.50", "£0.25", "£12.25", "£99.50"],
+      ["1", "Buy", "1", "£12.50", "£0.25", "-£12.75", "£86.75"]];
+    await checkFills(phone, history);
+    await release();
+    for (const tab of [phone, driver]) {
+      await checkFills(tab, history);
+      await checkFigure(tab, "Open position", "1 share");
+      await checkFigure(tab, "Virtual cash", "£86.75");
+    }
   });
 });
 

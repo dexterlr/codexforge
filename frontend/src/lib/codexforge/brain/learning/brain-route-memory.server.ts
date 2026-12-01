@@ -2,7 +2,7 @@ import "server-only";
 import { composerResultHistory, decisionAnswer, decisionChoices, decisionSubject, resultAnswer, resultSubject } from "../../jarvis-chat/components/local-brain-answer";
 import { resolveJarvisCreatorRuntimeIdentity } from "../../jarvis-chat/jarvis-creator-runtime-identity.server";
 import { checkedPurchaseSource, purchaseCalculation, purchaseDecision, purchaseMethod, purchaseQuestion } from "./brain-route-purchase";
-import { fingerprint, halfOpenTask, readCheckedIntervalMethod, recordTeacherCheck, type TeacherInput } from "./brain-teacher-method.server";
+import { fingerprint, intervalAnswer, parseHalfOpenTask, readCheckedIntervalMethod, recordTeacherCheck, type TeacherInput } from "./brain-teacher-method.server";
 import { chosenValue } from "./decision-change";
 import { outcomeReportId, type RepeatedOutcome } from "./outcome-identity";
 import { isExecutedReport } from "./outcome-recap";
@@ -70,13 +70,13 @@ function namedIn(questionWords: Set<string>, decision: ProjectMemoryEntry) {
 
 function taskScope(question: string, entries: readonly ProjectMemoryEntry[]) {
   const purchase = purchaseQuestion(question);
-  const interval = halfOpenTask(question);
+  const interval = parseHalfOpenTask(question);
   const domain = purchase ? "reserve-purchase" : interval ? "half-open-interval" : "named-decision";
   const words = new Set(names(question));
   const decisions = entries.filter(entry => entry.kind === "decision");
   const ids = new Set(decisions.filter(entry => namedIn(words, entry) ||
     (purchase && (purchaseDecision(entry) || purchaseQuestion(entry.text))) ||
-    (interval && /\b(?:intervals?|bookings?|meetings?|slots?)\b/iu.test(entry.text) && /\b(?:half[- ]open|endpoints?|overlap|inclusive)\b/iu.test(entry.text))
+    (interval !== null && /\b(?:intervals?|bookings?|meetings?|slots?)\b/iu.test(entry.text) && /\b(?:half[- ]open|endpoints?|overlap|inclusive)\b/iu.test(entry.text))
   ).map(entry => entry.id));
   // Follow replacements even if they renamed the subject. Old outcomes cannot verify a new version.
   const successors = new Map<string, string>();
@@ -98,8 +98,8 @@ function taskScope(question: string, entries: readonly ProjectMemoryEntry[]) {
   // A project convention with its own endpoint rules requires a separate check.
   const ordinaryIntervals = decision && namedIn(words, decision) &&
     /^use non[- ]?empty half[- ]open intervals for [\p{L}\p{N} -]+[.!]?$/iu.test(decision.text);
-  const allowInterval = interval && ((!active.length && !ids.size) || !!ordinaryIntervals);
-  return { purchase, decision, outcomes, evidenceKey, allowInterval };
+  const qualifiedInterval = (!active.length && !ids.size) || ordinaryIntervals ? interval : null;
+  return { purchase, decision, outcomes, evidenceKey, interval: qualifiedInterval };
 }
 
 export async function lookupBrainRouteMemory(question: string): Promise<RouteMemory> {
@@ -107,11 +107,14 @@ export async function lookupBrainRouteMemory(question: string): Promise<RouteMem
   const memory = await currentMemory();
   const direct = recall(question, memory);
   if (direct) return direct;
-  const { purchase, decision, outcomes, evidenceKey, allowInterval } = taskScope(question, memory.entries);
+  const { purchase, decision, outcomes, evidenceKey, interval } = taskScope(question, memory.entries);
   const local: RouteMemory = { answer: null, guidance: "", evidenceKey };
-  if (allowInterval) {
+  if (interval) {
     const checked = readCheckedIntervalMethod(evidenceKey);
-    if (checked) return { ...local, guidance: checked, evidenceKey: fingerprint([evidenceKey, checked]) };
+    if (checked) return {
+      answer: interval.pair ? intervalAnswer(interval.pair, checked.receiptId) : null,
+      guidance: checked.guidance, evidenceKey: fingerprint([evidenceKey, checked.guidance])
+    };
   }
   if (!decision || !isStartupEvidenceText(decision.text)) return local;
   const passed = outcomes.find(entry => entry.kind === "worked");
@@ -138,12 +141,12 @@ export async function lookupBrainRouteMemory(question: string): Promise<RouteMem
 /** Keep the exact private response at profileId/reviewId. Only a locally verified projection may guide a later task. */
 export async function rememberBrainTeacherMethod(input: TeacherInput) {
   const question = withoutRecalledMemory(input.question).trim();
-  const { evidenceKey, allowInterval } = taskScope(question, (await currentMemory()).entries);
-  if (allowInterval && input.evidenceKey !== evidenceKey) {
+  const { evidenceKey, interval } = taskScope(question, (await currentMemory()).entries);
+  if (interval && input.evidenceKey !== evidenceKey) {
     const existing = readCheckedIntervalMethod(evidenceKey);
-    if (existing && fingerprint([evidenceKey, existing]) === input.evidenceKey) {
+    if (existing && fingerprint([evidenceKey, existing.guidance]) === input.evidenceKey) {
       return recordTeacherCheck({ ...input, evidenceKey }, evidenceKey, true);
     }
   }
-  return recordTeacherCheck(input, evidenceKey, allowInterval);
+  return recordTeacherCheck(input, evidenceKey, interval !== null);
 }

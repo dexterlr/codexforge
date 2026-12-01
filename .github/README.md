@@ -30,8 +30,8 @@ Ask which file format a project chose. Brain can find the decision and its recor
 ## What the local tests showed
 
 - **A calculation that caught a model error.** Given £84, an £18 reserve, four items at £15.50 and one £1.25 fee, local GPT-OSS 120B initially gave £2.75 as the closing balance. That was the spendable amount. With the checked method it returned **£20.75**. Brain’s integer calculation reached the same answer with zero model calls.
-- **A lesson carried to a new question.** In an isolated test, a simulated ChatGPT consultation suggested how to detect overlapping intervals. Brain checked the rule against 36 endpoint cases. A different scheduling question reused it locally, including after restart.
-- **An optional outside opinion.** The tested routing flow can ask a connected, opted-in ChatGPT account for a short method when Brain recognizes a relevant difficulty. The automatic request uses a generic task description. Jarvis keeps the original wording, files and history on the PC. A saved receipt lets an interrupted turn recover its reported usage.
+- **A lesson carried to a new question.** In an isolated test, a simulated ChatGPT consultation suggested how to detect overlapping intervals. Brain checked the rule against 36 endpoint cases. After restart, Brain used the checked rule to answer whether two specified time ranges overlap. It cited the original receipt and used zero model tokens. Removing the receipt disabled the direct answer.
+- **An optional outside opinion.** The tested routing flow can ask a connected, opted-in ChatGPT account for a short method when Brain recognizes a relevant difficulty. The automatic request uses a generic task description. Jarvis keeps the original wording, files and history on the PC. With automatic consultation enabled, select **Keep this message local** beside Send to keep one message on the PC. The choice survives a failed send and clears when the message is accepted. A saved consultation receipt lets an interrupted turn recover its reported usage.
 
 ## Run locally
 

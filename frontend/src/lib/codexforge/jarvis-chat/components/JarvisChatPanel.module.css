@@ -887,6 +887,40 @@
   grid-column: 1 / -1;
 }
 
+.localChoice {
+  min-width: 0;
+}
+
+.localChoiceLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: var(--shell-target-size, 44px);
+  color: var(--chat-ink);
+  font-size: var(--shell-text-size);
+  font-weight: 650;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.localChoiceLabel input {
+  flex: 0 0 auto;
+  inline-size: 19px;
+  block-size: 19px;
+  margin: 0;
+  accent-color: var(--chat-accent);
+}
+
+.localChoiceLabel:has(input:disabled) {
+  color: var(--chat-muted);
+  cursor: not-allowed;
+}
+
+.localChoiceLabel input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
 .input,
 .select,
 .textarea {

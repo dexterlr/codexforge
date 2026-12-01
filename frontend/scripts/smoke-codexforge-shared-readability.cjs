@@ -91,6 +91,8 @@ const memoryEntries = [
 const reportRequests = [];
 const routingTime = "2026-12-01T12:00:00.000Z";
 const routingGuidance = "Confirm the trailing comma check before changing the parser.";
+const localSendFailure = "The disposable local message could not be saved yet.";
+const localPolicyFailure = "The disposable routing setting could not be loaded.";
 const routingCases = [
   { message: "What was decided for the Juniper readability fixture?", title: "Juniper decision fixture", route: "memory",
     reason: "A matching decision and its outcomes were found in Brain memory.", reply: `${decisionText}\n\n${originalReport}\n\n${brainReport}` },
@@ -102,6 +104,10 @@ const routingCases = [
     reason: "disconnected", reply: "The local model drafted a disposable reminder." },
   { message: "Use the saved Juniper method to outline another check.", title: "Juniper saved method", route: "local",
     reason: "An existing method covers this question.", reply: "The local model applied the saved Juniper method.", policyEnabled: true },
+  { message: "Draft a note on the Juniper trailing comma failure.", title: "Juniper private note", route: "local", mode: "local-only",
+    reason: "This turn stays on this PC.", reply: "The local model drafted a disposable private note.", policyEnabled: true, failOnce: true },
+  { message: "Add a follow-up for the Juniper trailing comma check.", route: "local", mode: "local-only",
+    reason: "This turn stays on this PC.", reply: "The local model drafted a disposable private follow-up.", policyEnabled: true },
 ];
 const fixtures = new Map([
   [`${api}/brain/learning`, { ok: true, result: brainEvidence || automaticBrainRouting ? memoryEntries : [], developmentChatStatus: "unconfigured" }],
@@ -152,8 +158,8 @@ function newRoutingFixture() {
   return {
     accounts: reviewAccountState(),
     preferences: new Map(reviewProfileIds.map((profileId) => [profileId, { enabled: false, dailyLimit: 3, latestAttempt: null }])),
-    policyLoadGate: Promise.withResolvers(), accountBusyResponses: 1, routingReads: [],
-    policyRequests: [], chatRequests: [], conversations: new Map(),
+    policyLoadGate: Promise.withResolvers(), accountBusyResponses: 1, policyUnavailable: false, routingReads: [],
+    policyRequests: [], chatRequests: [], localSendAttempts: [], conversations: new Map(),
   };
 }
 
@@ -172,6 +178,7 @@ function routingTurn(testCase, number, ordinal) {
   const { message, route, reason, reply } = testCase;
   const withTeacher = route === "teacher";
   const fromMemory = route === "memory";
+  const noConsultation = fromMemory || testCase.mode === "local-only";
   const guidance = withTeacher ? routingGuidance : "";
   const providerVisibleRequest = guidance ? `${message}\n\n${guidance}` : message;
   const requestDigest = routingDigest(providerVisibleRequest);
@@ -188,10 +195,10 @@ function routingTurn(testCase, number, ordinal) {
       sourceRunId: routingId(400 + number), ownershipBindingId, runRevision: 1,
       approvalScopeHash: routingDigest(`approval ${number}`), requestEnvelopeDigest: requestDigest },
     failureCode: null, safeFailureMessage: null, requestedAt: routingTime, updatedAt: routingTime,
-    brainRouting: { mode: "on", turnKey: routingDigest(`turn ${number}`), resultOrigin: fromMemory ? "brain-memory" : null,
+    brainRouting: { mode: testCase.mode ?? "on", turnKey: routingDigest(`turn ${number}`), resultOrigin: fromMemory ? "brain-memory" : null,
       decision: { route, reason, answer: fromMemory ? reply : null, guidance, teacherModel: withTeacher ? reviewModel.id : null,
-        inputTokens: withTeacher ? reviewResponse.inputTokens : fromMemory ? 0 : null,
-        outputTokens: withTeacher ? reviewResponse.outputTokens : fromMemory ? 0 : null } },
+        inputTokens: withTeacher ? reviewResponse.inputTokens : noConsultation ? 0 : null,
+        outputTokens: withTeacher ? reviewResponse.outputTokens : noConsultation ? 0 : null } },
   };
 }
 
@@ -230,6 +237,9 @@ async function serveRouting(request, response, pathname, fixture) {
     if (request.method === "GET") {
       fixture.routingReads.push({ endpoint: "policy", profileId: fixture.accounts.activeProfileId });
       await fixture.policyLoadGate?.promise;
+      if (fixture.policyUnavailable) return fixtureResponse(response, { ok: false, error: {
+        code: "fixture_policy_unavailable", message: localPolicyFailure,
+      } }, 503);
     } else {
       const update = await readFixtureJson(request);
       const { profileId, enabled, dailyLimit } = update;
@@ -263,10 +273,10 @@ async function serveRouting(request, response, pathname, fixture) {
   let turn;
   let eventType;
   const lastTurn = previous?.turns.at(-1);
-  assert.match(request.headers["idempotency-key"], /^jarvis-chat-ui-/u);
+  const idempotencyKey = request.headers["idempotency-key"];
+  assert.match(idempotencyKey, /^jarvis-chat-ui-/u);
   if (action === "create") {
     assert.equal(pathname, brainConversationsApi);
-    assert.deepEqual(body, { message: body.message, brainMode: "on" });
   } else {
     assert.ok(previous);
     assert.equal(endpoint, "actions");
@@ -275,11 +285,31 @@ async function serveRouting(request, response, pathname, fixture) {
   if (send) {
     testCase = routingCases.find(({ message }) => message === body.message);
     assert.ok(testCase);
+    const brainMode = testCase.mode ?? "on";
     if (action === "append-turn") {
       assert.equal(previous.state, "ready");
-      assert.deepEqual(body, { action, expectedRevision: previous.revision, message: testCase.message, contextMode: "none", brainMode: "on" });
+      assert.deepEqual(body, { action, expectedRevision: previous.revision, message: testCase.message, contextMode: "none", brainMode });
+    } else {
+      assert.deepEqual(body, { message: testCase.message, brainMode });
     }
     const policy = routingPolicy(fixture);
+    if (brainMode === "local-only") {
+      const attempt = { idempotencyKey, pathname, body };
+      fixture.localSendAttempts.push(attempt);
+      assert.equal(policy.usedToday, 1, "The account still has its single prior consultation");
+      if (testCase.failOnce) {
+        if (fixture.localSendAttempts.length === 1) {
+          // The policy refresh after this uncertain send must fail independently of the send itself.
+          fixture.policyUnavailable = true;
+          fixture.chatRequests.push(action);
+          return fixtureResponse(response, { ok: false, error: {
+            code: "fixture_send_unavailable", message: localSendFailure,
+          } }, 503);
+        }
+        assert.equal(fixture.localSendAttempts.length, 2);
+        assert.deepEqual(attempt, fixture.localSendAttempts[0], "Only an exact retry may recover an uncertain send");
+      }
+    }
     if (testCase.route === "teacher") {
       assert.deepEqual([policy.profileId, policy.available, policy.enabled, policy.dailyLimit, policy.usedToday],
         [reviewProfileIds[0], true, true, 2, 0]);
@@ -955,12 +985,13 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
   const settings = 'document.querySelector(\'[aria-label="Brain routing"]\')';
   const composer = 'document.querySelector("#jarvis-chat-composer")';
   const consent = field("Allow Brain to ask ChatGPT");
+  const keepLocal = field("Keep this message local");
   const history = 'document.querySelector("#jarvis-chat-history-title")';
   const transcript = 'document.querySelector(\'[role="log"][aria-label="Messages"]\')';
   const chatTitle = 'document.querySelector("#jarvis-chat-lifecycle-title")';
   const quote = JSON.stringify;
   const names = { memory: "Brain memory", local: "Local model", teacher: "Local model with ChatGPT guidance" };
-  const [memory, disabled, teacher, disconnected, busy] = routingCases;
+  const [memory, disabled, teacher, disconnected, busy, localCreate, localAppend] = routingCases;
   const [workProfileId, personalProfileId] = reviewProfileIds;
 
   for (const [width, height] of [[1280, 800], [390, 844]]) {
@@ -1053,6 +1084,24 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
       await page.send("Input.insertText", { text: message });
       assert.equal(await evaluate(`${composer}.value`), message);
     };
+    const checkKeepLocal = (checked) => check(`the per-message local option is ${checked ? "checked" : "unchecked"}`,
+      `(${keepLocal})?.checked === ${checked} && !(${keepLocal}).disabled`);
+    const setKeepLocal = async () => {
+      await checkKeepLocal(false);
+      if (touch) {
+        const label = `(${keepLocal}).closest("label")`;
+        const height = await evaluate(`(${label})?.getBoundingClientRect().height`);
+        assert.ok(height >= 44, `Keep this message local has a ${height}px touch target`);
+        await pointerActivate(label, "Keep this message local");
+      } else {
+        await evaluate(`(${keepLocal}).focus()`);
+        await check("local option can receive keyboard focus", `document.activeElement === (${keepLocal})`);
+        const space = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+        await page.send("Input.dispatchKeyEvent", { ...space, type: "keyDown", text: " " });
+        await page.send("Input.dispatchKeyEvent", { ...space, type: "keyUp" });
+      }
+      await checkKeepLocal(true);
+    };
     const group = (testCase) => `Array.from(${transcript}?.querySelectorAll('[aria-label="Answer provenance"]') ?? [])
       .find(node => node.querySelector("strong")?.textContent === ${quote(names[testCase.route])} && node.textContent.includes(${quote(testCase.reason)}))`;
     const answer = async (testCase) => {
@@ -1063,10 +1112,17 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
         assert.equal(await evaluate(`Boolean((${group(testCase)}).querySelector('[aria-label="ChatGPT consultation"]'))`), false);
       }
     };
-    const send = async (testCase, actionName) => {
-      const before = fixture.chatRequests.length;
+    const submitDraft = async (viaEnter) => {
       await check("Send available", `Boolean(${action("Send")} && !(${action("Send")}).disabled)`);
-      await use("Send");
+      if (viaEnter) {
+        await evaluate(`${composer}.focus()`);
+        await check("Enter will send from the focused composer", `document.activeElement === ${composer}`);
+        await pressKey(page, "Enter", 13);
+      } else await use("Send");
+    };
+    const send = async (testCase, actionName, viaEnter = false) => {
+      const before = fixture.chatRequests.length;
+      await submitDraft(viaEnter);
       if (testCase.route === "memory") {
         await answer(testCase);
         assert.equal(await evaluate(`Boolean(${action("Approve this run")})`), false);
@@ -1117,6 +1173,7 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
     "A transient account lock is retried exactly once and restores the label");
     await openSettings();
     assert.equal(await evaluate(`(${consent}).checked`), false);
+    assert.equal(await evaluate(`Boolean(${keepLocal})`), false, "An opted-out account needs no per-message override");
     await typeMessage(memory);
     await send(memory, "create");
     await check("composer is ready after the memory answer", `!${composer}.disabled && ${composer}.value === ""`);
@@ -1127,6 +1184,7 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
     await openSettings();
     await pointerActivate(consent, "Allow Brain to ask ChatGPT");
     await ready("automatic", "Fixture work account");
+    await checkKeepLocal(false);
     const allowance = field("Daily ChatGPT limit");
     await check("initial account allowance is three", `(${allowance}).value === "3"`);
     await choose("Daily ChatGPT limit", "2");
@@ -1140,6 +1198,38 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
     await send(teacher, "create");
     await checkGuidance();
     await check("only this account used one consultation", `${settings}.textContent.includes("1 of 2 consultations left today")`);
+
+    await startNewChat();
+    await typeMessage(localCreate, true);
+    const requestsBeforeLocal = fixture.chatRequests.length;
+    const preferencesBeforeLocal = [...fixture.policyRequests];
+    await setKeepLocal();
+    assert.equal(fixture.chatRequests.length, requestsBeforeLocal, "Checking the per-message option does not send the draft");
+    await submitDraft(!touch);
+    await check("an uncertain local send exposes the actual error", `Array.from(document.querySelectorAll('[role="alert"]'))
+      .some(node => node.textContent.includes(${quote(localSendFailure)}))`);
+    await check("the policy refresh after the send failed", `${settings}.querySelector('[data-mode="unavailable"]') &&
+      ${settings}.querySelector('[role="alert"]')?.textContent === ${quote(localPolicyFailure)}`);
+    await checkKeepLocal(true);
+    assert.equal(await evaluate(`${composer}.value`), localCreate.message, "A failed attempt retains the exact draft");
+    assert.deepEqual(fixture.chatRequests.slice(requestsBeforeLocal), ["create"], "An uncertain send does not retry automatically");
+    assert.equal(fixture.localSendAttempts.length, 1);
+    assert.equal(await evaluate(`Boolean(${action("Approve this run")})`), false);
+    await send(localCreate, "create");
+    assert.deepEqual(fixture.localSendAttempts[0], fixture.localSendAttempts[1], "Explicit resend reuses the exact local request and key");
+    assert.equal(await evaluate(`${composer}.value === "" && !(${keepLocal})`), true, "The confirmed send clears the per-message option even with no policy");
+    fixture.policyUnavailable = false;
+    await use("Reload routing setting");
+    await ready("automatic", "Fixture work account");
+    await checkKeepLocal(false);
+    await typeMessage(localAppend);
+    await setKeepLocal();
+    await send(localAppend, "append-turn", !touch);
+    await checkKeepLocal(false);
+    assert.equal(await evaluate(`${composer}.value`), "", "Successful send clears the per-message selection and draft");
+    assert.deepEqual(fixture.policyRequests, preferencesBeforeLocal, "The per-message option never writes account consent or allowance");
+    assert.equal(fixture.localSendAttempts.length, 3, "Two create attempts and one append are the only checked sends");
+    await check("checked messages use no additional consultation", `${settings}.textContent.includes("1 of 2 consultations left today")`);
 
     fixture.accountBusyResponses = Infinity;
     const busyReads = fixture.routingReads.length;
@@ -1163,6 +1253,7 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
     await ready("local-only", "Fixture personal account");
     await openSettings();
     assert.equal(await evaluate(`(${consent}).checked`), false, "Another connected account stays opted out");
+    assert.equal(await evaluate(`Boolean(${keepLocal})`), false, "The per-message option follows the active account's consent");
     await check("personal account retains its own default allowance", `(${allowance}).value === "3"`);
 
     fixture.accounts.activeProfileId = null;
@@ -1191,9 +1282,10 @@ async function probeAutomaticBrainRouting(page, origin, setFixture) {
     assert.ok(detachedRequests.every(({ endpoint, profileId }) => endpoint === "policy" && profileId === null),
       "With no policy profile, the account store is never queried");
     assert.deepEqual(fixture.chatRequests, ["create", "append-turn", "approve-turn", "execute-turn", "create", "approve-turn", "execute-turn",
+      "create", "create", "approve-turn", "execute-turn", "append-turn", "approve-turn", "execute-turn",
       "create", "approve-turn", "execute-turn", "create", "approve-turn", "execute-turn"],
       "Reloading and using history do not re-route or re-run any saved reply");
-    console.log(`Automatic Brain routing passed at ${width}×${height} ${touch ? "emulated touch" : "keyboard"} with disposable memory, local, guided, and history fixtures.`);
+    console.log(`Automatic Brain routing passed at ${width}×${height} ${touch ? "emulated touch" : "keyboard"} with disposable memory, local override, guided, and history fixtures.`);
   }
   await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 }
@@ -1222,6 +1314,10 @@ async function runBrowser(testRoot) {
     const render = nextApp.getRequestHandler();
     server.on("request", (request, response) => {
       const { pathname, searchParams } = new URL(request.url, origin);
+      if (routingFixture && pathname === reviewApi) {
+        blocked.push("Ordinary chat attempted to call the review endpoint directly");
+        return fixtureResponse(response, { ok: false, error: { message: "Review is unavailable for this routing fixture." } }, 400);
+      }
       if (routingFixture && (pathname === reviewAccountsApi || pathname === brainPolicyApi ||
         pathname === brainConversationsApi || pathname.startsWith(`${brainConversationsApi}/`))) {
         void serveRouting(request, response, pathname, routingFixture).catch((error) => {

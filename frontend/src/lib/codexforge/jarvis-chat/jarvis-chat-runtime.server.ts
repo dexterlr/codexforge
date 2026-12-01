@@ -13,13 +13,13 @@ import {
 import { sanitizeJarvisChatTestSuffix } from "./jarvis-chat-policy";
 import { createJarvisChatService, type JarvisChatService } from "./jarvis-chat-service.server";
 
-// A process may retain the previous registry across Next HMR. A new symbol and
-// version prevent a pre-Brain production service from serving fresh requests.
-const REGISTRY_KEY = Symbol.for("codexforge.jarvis-chat.runtime-registry.v2");
+// Next can keep services across hot reloads. Use a new registry when their turn contract changes.
+const REGISTRY_VERSION = 3;
+const REGISTRY_KEY = Symbol.for(`codexforge.jarvis-chat.runtime-registry.v${REGISTRY_VERSION}`);
 const MAXIMUM_RUNTIME_SERVICES = 16;
 
 type Registry = Readonly<{
-  version: 2;
+  version: typeof REGISTRY_VERSION;
   get(key: string): JarvisChatService | undefined;
   register(key: string, service: JarvisChatService): void;
   size(): number;
@@ -49,7 +49,7 @@ function registry(): Registry {
       descriptor.enumerable !== false ||
       descriptor.writable !== false ||
       !Object.isFrozen(cached) ||
-      cached.version !== 2 ||
+      cached.version !== REGISTRY_VERSION ||
       typeof cached.get !== "function" ||
       typeof cached.register !== "function" ||
       typeof cached.size !== "function" ||
@@ -61,7 +61,7 @@ function registry(): Registry {
   }
   const services = new Map<string, JarvisChatService>();
   const value = Object.freeze({
-    version: 2 as const,
+    version: REGISTRY_VERSION,
     get(key: string) {
       return services.get(key);
     },
