@@ -112,6 +112,108 @@ test("offline trade reconciles on the Trading screen after reopening", { timeout
   });
 });
 
+test("a rapid buy, back, forward and reload preserve one fill, and a later identical buy succeeds", { timeout: 90_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const buyer = await context.newPage();
+    const observer = await context.newPage();
+    await observer.goto(simulator);
+    await checkFigure(observer, "Virtual cash", "£100.00");
+    await buyer.goto(trading);
+    await buyer.getByRole("link", { name: "Open offline simulator" }).click();
+    await buyer.getByLabel("Number of shares").fill("4");
+    await buyer.getByRole("button", { name: "Open virtual position" }).dblclick({ delay: 40 });
+    await buyer.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    for (const tab of [buyer, observer]) {
+      await checkFills(tab, [buy]);
+      await checkFigure(tab, "Virtual cash", "£49.75");
+    }
+
+    await buyer.goBack();
+    await buyer.waitForURL(trading);
+    await buyer.goForward();
+    await buyer.waitForURL(simulator);
+    await checkFills(buyer, [buy]);
+    await buyer.reload();
+    await checkFigure(buyer, "Open position", "4 shares");
+    await checkFills(buyer, [buy]);
+
+    const samePriceSale = ["1", "Sell", "4", "£12.50", "£0.25", "£49.75", "£99.50"];
+    const secondBuy = ["1", "Buy", "4", "£12.50", "£0.25", "-£50.25", "£49.25"];
+    await buyer.getByRole("button", { name: "Close virtual position" }).click();
+    await checkFills(observer, [buy, samePriceSale]);
+    await buyer.getByLabel("Number of shares").fill("4");
+    await buyer.getByRole("button", { name: "Open virtual position" }).focus();
+    await buyer.keyboard.down("Enter");
+    await checkFills(observer, [buy, samePriceSale, secondBuy]);
+    // Repeat keydown during the original key hold, after the first buy finished.
+    await buyer.keyboard.down("Enter");
+    await buyer.keyboard.down("Enter");
+    await buyer.keyboard.up("Enter");
+    await buyer.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    await buyer.close();
+    const reopened = await context.newPage();
+    await reopened.goto(simulator);
+    for (const tab of [reopened, observer]) {
+      await checkFills(tab, [buy, samePriceSale, secondBuy]);
+      await checkFigure(tab, "Virtual cash", "£49.25");
+      await checkFigure(tab, "Open position", "4 shares");
+    }
+  });
+});
+
+test("releasing a held buy key after another tab buys cannot close its position", { timeout: 60_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const buyer = await context.newPage();
+    const other = await context.newPage();
+    for (const tab of [buyer, other]) {
+      await tab.goto(simulator);
+      await tab.getByLabel("Number of shares").fill("4");
+    }
+    await other.getByRole("button", { name: "Open virtual position" }).focus();
+    await other.keyboard.down("Space");
+    await buyer.getByRole("button", { name: "Open virtual position" }).click();
+    await other.getByRole("button", { name: "Close virtual position" }).waitFor();
+    await other.keyboard.up("Space");
+    await other.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    for (const tab of [other, buyer]) {
+      assert.deepEqual(await tab.getByRole("table", { name: "Trade history" }).locator("tbody tr td:nth-child(2)").allTextContents(), ["Buy"]);
+      await checkFills(tab, [buy]);
+      await checkFigure(tab, "Virtual cash", "£49.75");
+    }
+  });
+});
+
+test("a buy gesture begun at an old quote cannot buy at the next sample price", { timeout: 60_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const reviewer = await context.newPage();
+    const driver = await context.newPage();
+    await driver.goto(simulator);
+    await checkFigure(driver, "Virtual cash", "£100.00");
+    await reviewer.goto(simulator);
+    await reviewer.getByRole("radio", { name: "Cash budget" }).check();
+    await reviewer.getByLabel("Buy budget in pounds").fill("50.25");
+    await reviewer.getByText("Total cost £50.25", { exact: true }).waitFor();
+    const open = reviewer.getByRole("button", { name: "Open virtual position" });
+    await open.scrollIntoViewIfNeeded();
+    const button = await open.boundingBox();
+    await reviewer.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await reviewer.mouse.down();
+    await driver.getByRole("button", { name: "Next sample price" }).click();
+    await reviewer.getByText("Total cost £39.85", { exact: true }).waitFor();
+    await reviewer.mouse.up();
+    await reviewer.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    assert.equal(await reviewer.getByRole("table", { name: "Trade history" }).count(), 0, "Releasing the old quote cannot spend cash");
+    await checkFigure(reviewer, "Virtual cash", "£100.00");
+    await open.click();
+    await checkFigure(driver, "Virtual cash", "£60.15");
+    await reviewer.reload();
+    for (const tab of [reviewer, driver]) {
+      await checkFills(tab, [["2", "Buy", "3", "£13.20", "£0.25", "-£39.85", "£60.15"]]);
+      await checkFigure(tab, "Virtual cash", "£60.15");
+    }
+  });
+});
+
 test("Trading instructions and simulator fills remain readable on desktop and phones", { timeout: 90_000 }, async (t) => {
   await withOfflineAccount(async (context) => {
     const fixture = { configured: true, currency: "GBP", allocationPence: 10000, reservedPence: 500,

@@ -64,9 +64,20 @@ function consultationBrief(question: string, memory: Recall) {
     ?? methods.find(method => method.match.test(question))?.brief;
 }
 
+// An explicit request to stay on-device takes precedence over the account's opt-in.
+const localInstructions = [
+  /\b(?:local[- ]only|offline[- ]only|(?:stay|work|run|remain) offline|keep (?:it |this )?(?:local|private|offline))\b/i,
+  /\b(?:only (?:use|ask)|(?:use|ask) (?:only|just)) (?:the |a |my |our )?local (?:model|ai|assistant)\b/i,
+  /\b(?:use|ask) (?:the |a |my |our )?local (?:model|ai|assistant) only\b/i,
+  /\b(?:keep|process|run) (?:this|it|everything|this (?:request|turn|question)) on (?:this|my|our|the) (?:pc|device|computer|machine)\b/i,
+  /\b(?:no|without(?: using| asking| contacting)?) (?:any |the )?(?:chatgpt|gpt|cloud|outside help|internet|external (?:providers?|models?|services?|help))\b/i,
+  /\b(?:do not|don't|never) (?:send|share|consult|go online|(?:ask|call|use|contact) (?:any |the )?(?:chatgpt|gpt|cloud|internet|external (?:providers?|models?|services?)))\b/i,
+];
+
 function requiresLocalContext(turn: BrainChatTurn) {
+  const question = turn.question.replaceAll("’", "'").replace(/\s+/gu, " ");
   return turn.localOnly || containsPrivateAlphaSecretLikeContent(turn.question)
-    || /\b(?:local[- ]only|stay offline|keep (?:it |this )?(?:local|private)|no (?:chatgpt|cloud|outside help)|(?:do not|don't|don’t|never) (?:send|share|consult|(?:ask|use|contact) (?:chatgpt|gpt|the cloud)))\b/i.test(turn.question)
+    || localInstructions.some(pattern => pattern.test(question))
     || (turn.hasConversationContext && /\b(?:as (?:above|before)|the (?:previous|attached) (?:file|reply|message)|that (?:answer|result)|try again)\b/i.test(turn.question));
 }
 
@@ -143,7 +154,8 @@ function consultationDecision(consultation: Awaited<ReturnType<typeof runBrainTe
 }
 
 export async function prepareBrainChatTurn(turn: BrainChatTurn, deps: Dependencies = dependencies): Promise<BrainChatDecision> {
-  if (turn.recovering && !requiresLocalContext(turn)) {
+  const localOnly = requiresLocalContext(turn);
+  if (turn.recovering && !localOnly) {
     const prior = await deps.prior(turn.turnKey);
     if (prior) return consultationDecision(prior);
   }
@@ -157,7 +169,7 @@ export async function prepareBrainChatTurn(turn: BrainChatTurn, deps: Dependenci
     return { ...local("Brain answered locally using project evidence."), route: "memory", answer: memory.answer };
   }
   if (memory.guidance) return local("The local model has a checked project method for this question.", quotedGuidance(memory.guidance));
-  if (requiresLocalContext(turn)) return local("This turn stays on this PC.");
+  if (localOnly) return local("This turn stays on this PC.");
   if (asksForMissingFacts(turn.question)) {
     return local("The question needs local context.", "Use the facts the user supplied. If the required detail is missing, ask for it.");
   }

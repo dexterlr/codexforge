@@ -133,7 +133,8 @@ export function OfflineSimulator() {
               ) : !budgetQuote && <p>Enter a positive whole number of shares.</p>}
               {budgetQuote && <p id="budget-preview" aria-live="polite">{budgetQuote.message}</p>}
               {validSize && !affordable && <p>The purchase including its fee exceeds your virtual cash.</p>}
-              <button className={styles.primary} type="submit" disabled={busy || !validSize || !affordable}>
+              {/* A press begun on one quote or position must end on that same control. */}
+              <button key={`${account.step}:${account.fills.length}`} className={styles.primary} type="submit" disabled={busy || !validSize || !affordable}>
                 {holding ? "Close virtual position" : "Open virtual position"}
               </button>
             </form>

@@ -65,6 +65,51 @@ async function fixture(t) {
       assert.equal((await lookup("Do the half-open bookings overlap if zero-duration intervals are valid?")).guidance, "");
       assert.equal((await lookup("Calculate a paint colour for my office.")).guidance, "");
     });
+    await t.test("both nonempty spellings can promote and reuse the checked pair method", async () => {
+      const scopedQuestion = spelling => "For the amber booking check, do two " + spelling + " half-open intervals overlap in the same time zone?";
+      const joined = await lookup(scopedQuestion("nonempty"));
+      assert.ok(joined.guidance.includes(receiptId));
+      assert.deepEqual(await lookup(scopedQuestion("non-empty")), joined);
+      for (const lead of ["How can we", "How do I"]) {
+        const retry = "For the amber booking check, our overlap check failed. " + lead + " test whether two nonempty half-open meeting intervals overlap?";
+        assert.deepEqual(await lookup(retry), joined);
+      }
+      for (const spelling of ["nonempty", "non-empty"]) {
+        const scoped = scopedQuestion(spelling);
+        const lookupResult = await lookup(scoped);
+        const reply = method.replace("Two half-open", "Two " + spelling + " half-open");
+        const newReceipt = await complete(reply);
+        const saved = await remember({ question: scoped, method: reply, receiptId: newReceipt, evidenceKey: lookupResult.evidenceKey });
+        assert.equal(saved.status, "verified", scoped);
+      }
+      const concrete = await lookup("For the amber booking check, do half-open intervals [1, 4) and [3, 6) overlap?");
+      assert.match(concrete.guidance, /36 endpoint cases/);
+    });
+    await t.test("group, empty and cross-zone questions can neither reuse nor promote the pair rule", async () => {
+      const broader = [
+        "Do three nonempty half-open intervals overlap simultaneously?",
+        "Can all 3 half-open bookings overlap at once?",
+        "Do half-open intervals [1, 4), [2, 6) and [3, 5) overlap?",
+        "Do two half-open intervals overlap if one may be empty?",
+        "Do two half-open intervals overlap if an interval can have length 0?",
+        "Can these half-open intervals [2, 2) and [1, 5) overlap?",
+        "Do two half-open bookings overlap across different time zones?",
+        "Do two nonempty half-open meetings overlap if one is in UTC and one in PST?",
+        "Do two half-open intervals at 09:00+01:00 and 09:30-05:00 overlap?",
+        "Our overlap check failed. The bookings use different local clocks. How do I test whether two nonempty half-open meeting intervals overlap?",
+        "Our overlap check failed when a slot was empty. How do I test whether two half-open meeting intervals overlap?"
+      ];
+      const probeReceipt = await complete(method);
+      for (const text of broader) {
+        const prompt = "For the amber booking check, " + text;
+        const result = await lookup(prompt);
+        assert.equal(result.guidance, "", text);
+        assert.equal(result.answer, null, text);
+        const saved = await remember({ question: prompt, method, receiptId: probeReceipt, evidenceKey: result.evidenceKey });
+        assert.equal(saved.status, "provisional", text);
+      }
+      assert.match((await lookup(variation)).guidance, /36 endpoint cases/);
+    });
     await t.test("changed evidence and a superseding decision retire the learned method", async () => {
       fs.writeFileSync(noteFile, notes.replace("adjoining appointments", "back-to-back appointments"));
       const changed = await lookup(variation);

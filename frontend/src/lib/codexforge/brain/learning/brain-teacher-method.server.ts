@@ -8,10 +8,28 @@ export function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+const projectLead = /^(?:in|for) (?:the |our )?[\p{L}]+ (?:booking |scheduling |calendar )?(?:check|fixture|project),\s*/u;
+const failedCheckLead = /^(?:(?:our|the|my) )?(?:interval )?overlap (?:check|test|validation) (?:has |still )?failed\.\s+/u;
+const comparisonLead = /^(?:(?:how (?:do|can|should) (?:we|i|you) |(?:can|could) you |please )?(?:check|tell|determine|test) (?:if|whether) |(?:when )?(?:do|does|would|will|could|can|are) )/u;
+const commonAxis = /\s+(?:(?:in|on|using) (?:the |a )?(?:same|common|shared|single) (?:time ?zone|timeline|time axis|coordinate system|time coordinate system)|both in utc)(?=$| (?:overlap|conflict|collide|intersect))/u;
+const pairSubject = /^(?:(?:these|the|my|our) )?(?:(?:two|2|both|a pair of) )?(?:nonempty )?half-open (?:nonempty )?(?:meeting |booking |time )?(?:intervals|meetings|bookings|slots)(?: a and b)?$/u;
+const numericPair = /\s+\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)\s*(?:and|&)\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/u;
+
+/** The completed check concerns two nonempty intervals on one axis. Consume the whole
+ * question so an extra interval, endpoint exception or conversion cannot extend that proof. */
 export function halfOpenTask(text: string) {
-  return /\bhalf[- ]open\b/iu.test(text) && /\b(?:intervals?|meetings?|bookings?|slots?)\b/iu.test(text) &&
-    /\b(?:overlaps?|overlapping|conflicts?|collide)\b/iu.test(text) &&
-    !/\b(?:not half[- ]open|closed|inclusive|empty|mixed|zero[- ](?:length|duration)|recurring|time\s?zones?)\b/iu.test(text);
+  const question = text.normalize("NFKC").toLowerCase().replace(/[\u2010\u2011]/gu, "-")
+    .trim().replace(/\s+/gu, " ").replace(/\bnon[- ]empty\b/gu, "nonempty").replace(/\bhalf open\b/gu, "half-open")
+    .replace(/[?.!]$/u, "").replace(projectLead, "").replace(failedCheckLead, "").replace(comparisonLead, "").replace(commonAxis, "")
+    .replace(/ at \d{1,2}(?::[0-5]\d)? and \d{1,2}(?::[0-5]\d)?$/u, "");
+  const comparison = /^(.+?) (?:overlap(?:ping)?|conflict(?:ing)?|collide|intersect)(?: (?:each other|with each other|one another))?$/u.exec(question);
+  if (!comparison) return false;
+  const subject = comparison[1];
+  const bounds = numericPair.exec(subject);
+  if (!bounds) return pairSubject.test(subject);
+  const [startA, endA, startB, endB] = bounds.slice(1).map(Number);
+  return [startA, endA, startB, endB].every(Number.isFinite) && startA < endA && startB < endB &&
+    pairSubject.test(subject.slice(0, bounds.index));
 }
 
 const endpoints = ["a.start", "a.end", "b.start", "b.end"];

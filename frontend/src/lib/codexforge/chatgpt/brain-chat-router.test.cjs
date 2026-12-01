@@ -69,6 +69,36 @@ test("known weakness can select a consultation but restricted or unresolved cont
   assert.equal(sent.length, 1);
 });
 
+test("local-only wording bypasses teacher access on both the first attempt and recovery", async () => {
+  const { deps, sent, learned } = fixture();
+  let priorReads = 0, consultations = 0;
+  const counted = {
+    ...deps,
+    prior: async () => { priorReads++; return { result: review, reason: "already_completed" }; },
+    consult: async (...args) => { consultations++; return deps.consult(...args); },
+  };
+  const task = "Our schedule check failed. How do we check overlap?";
+  for (const instruction of [
+    "Without ChatGPT,", "Use only the local model.", "No external providers.",
+    "Don’t go online.", "Keep this on my PC.", "Offline only.", "Do not call ChatGPT.",
+    "Use my local AI only.", "Only use\nour local assistant.", "Keep this question on my device.",
+  ]) {
+    for (const recovering of [false, true]) {
+      const result = await prepareBrainChatTurn(turn(instruction + " " + task, { recovering }), counted);
+      assert.equal(result.route, "local", instruction);
+      assert.equal(result.inputTokens, 0);
+      assert.equal(result.outputTokens, 0);
+    }
+  }
+  assert.equal(priorReads, 0);
+  assert.equal(consultations, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(learned.length, 0);
+  // Mentioning a local model still permits an opted-in consultation.
+  assert.equal((await prepareBrainChatTurn(turn("The local model was wrong. " + task), counted)).route, "teacher");
+  assert.equal(consultations, 1);
+});
+
 test("a blocked or uncertain consultation falls back locally without inventing token measurements", async () => {
   const { deps, sent } = fixture();
   const question = turn("Our CSV parser failed the test. How should we check escaped commas?");
@@ -142,7 +172,7 @@ test("a simulated consultation teaches a checked method usable on a different qu
     } };
   const first = turn("Our overlap check failed. How can we test whether two nonempty half-open meeting intervals overlap?");
   const taught = await prepareBrainChatTurn(first, deps);
-  assert.equal(taught.route, "teacher");
+  assert.equal(taught.route, "teacher", taught.reason);
   assert.equal(taught.inputTokens, 42);
   const reused = await prepareBrainChatTurn({ ...first, turnKey: "different-turn",
     question: "Do half-open booking intervals [7, 12) and [12, 15) overlap?" }, deps);
