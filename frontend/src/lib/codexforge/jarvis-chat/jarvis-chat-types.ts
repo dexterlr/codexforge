@@ -177,6 +177,8 @@ export type JarvisChatTurn = Readonly<{
   requestedAt: string;
   updatedAt: string;
   brainRouting?: JarvisChatBrainRouting;
+  /** Null while a market news brief is being captured, then the immutable saved brief ID. */
+  newsBriefId?: string | null;
 }>;
 
 export type JarvisChatAuditEvent = Readonly<{

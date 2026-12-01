@@ -9,7 +9,7 @@ const fs = require("node:fs/promises");
 const { createServer } = require("node:http");
 const path = require("node:path");
 
-const origin = "http://127.0.0.1:3178";
+const origin = require("./trading-test-origin.cjs").tradingTestOrigin();
 const trading = origin + "/jarvis-trading";
 const simulator = trading + "/simulator";
 const buy = ["1", "Buy", "4", "£12.50", "£0.25", "-£50.25", "£49.75"];
@@ -158,6 +158,61 @@ test("a rapid buy, back, forward and reload preserve one fill, and a later ident
       await checkFigure(tab, "Virtual cash", "£49.25");
       await checkFigure(tab, "Open position", "4 shares");
     }
+  });
+});
+
+test("slow hydration and a page reload preserve the entered size before a rapid buy", { timeout: 90_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const buyer = await context.newPage();
+    let releaseScripts;
+    let gate = new Promise(resolve => { releaseScripts = resolve; });
+    await buyer.route("**/_next/**/*.js*", async route => {
+      await gate;
+      await route.fallback();
+    });
+    try {
+      await buyer.goto(simulator, { waitUntil: "commit" });
+      await buyer.getByText("Opening your ledger…", { exact: true }).waitFor();
+      const size = buyer.getByLabel("Number of shares");
+      const open = buyer.getByRole("button", { name: "Open virtual position" });
+      assert.equal(await open.count(), 0);
+      releaseScripts();
+      await size.fill("4");
+      await buyer.getByText("Total cost £50.25", { exact: true }).waitFor();
+
+      gate = new Promise(resolve => { releaseScripts = resolve; });
+      await buyer.reload({ waitUntil: "commit" });
+      await buyer.getByText("Opening your ledger…", { exact: true }).waitFor();
+      assert.equal(await open.count(), 0);
+      releaseScripts();
+      assert.equal(await size.inputValue(), "4", "the remounted quote must keep the size the trader entered");
+      await checkFigure(buyer, "Virtual cash", "£100.00");
+      await buyer.getByText("Total cost £50.25", { exact: true }).waitFor();
+      await open.dblclick({ delay: 40 });
+      await checkFills(buyer, [buy]);
+    } finally { releaseScripts(); }
+  });
+});
+
+test("a browser-restored size must match the displayed quote before a buy can be recorded", { timeout: 60_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const page = await context.newPage();
+    await page.goto(simulator);
+    const size = page.getByLabel("Number of shares");
+    // Browser form restoration can set the native value without dispatching an input event.
+    await size.evaluate(input => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "4"));
+    assert.equal(await size.inputValue(), "4");
+    await page.getByText("Total cost £12.75", { exact: true }).waitFor();
+    const open = page.getByRole("button", { name: "Open virtual position" });
+    await open.dblclick({ delay: 40 });
+    const afterClick = await page.evaluate(() =>
+      navigator.locks.request("jarvis.offline-trading.ledger.v1", () => localStorage.getItem("jarvis.offline-trading.ledger.v1")));
+    assert.equal(afterClick, null, "an unreviewed quantity must never buy the default one share");
+    await page.getByRole("alert").filter({ hasText: "Review the updated total" }).waitFor();
+    await page.getByText("Total cost £50.25", { exact: true }).waitFor();
+    await checkFigure(page, "Virtual cash", "£100.00");
+    await open.click();
+    await checkFills(page, [buy]);
   });
 });
 
@@ -648,6 +703,74 @@ test("local ledger transfer previews a file, restores across profiles and protec
   });
 });
 
+test("a long restored history opens at recent fills and pages back to the exact closed trade", { timeout: 120_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const page = await context.newPage();
+    await page.goto(simulator, { waitUntil: "domcontentloaded" });
+    await checkFigure(page, "Virtual cash", "£100.00");
+    const step = { kind: "advance" }, actions = [step, step];
+    for (let round = 0; round < 500; round++) {
+      actions.push({ kind: "buy", shares: 1 }, step, { kind: "sell" }, step, step, step);
+    }
+    const buffer = Buffer.from(JSON.stringify({ format: "jarvis-offline-trading", version: 1, actions }));
+    await page.getByLabel("Choose a ledger file to preview").setInputFiles({ name: "practice.json", mimeType: "application/json", buffer });
+    await page.getByRole("button", { name: "Restore ledger", exact: true }).click();
+    await checkFigure(page, "Virtual cash", "£275.00");
+    const rows = page.getByRole("table", { name: "Trade history" }).locator("tbody tr");
+    assert.equal(await rows.count(), 25, "a long ledger mounts one page of trade rows");
+    const nav = page.getByRole("navigation", { name: "Trade history pages" });
+    await nav.getByText("Trades 976–1000 of 1000", { exact: true }).waitFor();
+    // The buy paired with the first sale on the page is on the previous page.
+    const cells = await rows.first().locator("td").allTextContents();
+    assert.deepEqual(cells.slice(0, 4), ["1952", "Sell", "1", "£12.75"]);
+    await rows.first().getByRole("button", { name: "Draft question" }).click();
+    const draft = page.getByRole("textbox", { name: "Review your offline trade question" });
+    assert.match(await draft.inputValue(), /in sample 1951 and sold at £12\.75 each in sample 1952/);
+    await nav.getByRole("button", { name: "First trades" }).click();
+    await nav.getByText("Trades 1–25 of 1000", { exact: true }).waitFor();
+    assert.equal((await rows.first().locator("td").allTextContents())[0], "3");
+    await nav.getByRole("button", { name: "Newer trades" }).click();
+    await nav.getByText("Trades 26–50 of 1000", { exact: true }).waitFor();
+    await nav.getByRole("button", { name: "Older trades" }).click();
+    await page.getByRole("button", { name: "Discard draft" }).click();
+    await nav.getByText("Trades 976–1000 of 1000", { exact: true }).waitFor();
+    assert.equal(await rows.first().getByRole("button").evaluate(button => button === document.activeElement), true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await checkFigure(page, "Realised P&L", "£175.00");
+    assert.equal(await rows.count(), 25);
+    await nav.getByRole("button", { name: "First trades" }).click();
+    await nav.getByRole("button", { name: "Latest trades" }).click();
+    await nav.getByText("Trades 976–1000 of 1000", { exact: true }).waitFor();
+  }, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+});
+
+test("a large valid practice ledger displays its exact final penny", { timeout: 60_000 }, async () => {
+  await withOfflineAccount(async (context) => {
+    const advance = { kind: "advance" };
+    const actions = [advance, advance];
+    let cash = 10000n;
+    for (let round = 0; round < 401; round++) {
+      const shares = (cash - 25n) / 1190n;
+      actions.push({ kind: "buy", shares: Number(shares) }, advance, { kind: "sell" }, advance, advance, advance);
+      cash += 85n * shares - 50n;
+    }
+    assert.equal(cash, 8956831603429585n);
+    const ledger = JSON.stringify({ format: "jarvis-offline-trading", version: 1, actions });
+    const page = await context.newPage();
+    await page.goto(simulator, { waitUntil: "domcontentloaded" });
+    await checkFigure(page, "Virtual cash", "£100.00");
+    await page.getByLabel("Choose a ledger file to preview").setInputFiles({
+      name: "pence.json", mimeType: "application/json", buffer: Buffer.from(ledger),
+    });
+    await page.getByRole("button", { name: "Restore ledger", exact: true }).click();
+    const expected = "£89,568,316,034,295.85";
+    const lastTrade = page.getByRole("table", { name: "Trade history" }).locator("tbody tr").last();
+    assert.equal(await lastTrade.getByRole("cell").nth(6).innerText(), expected);
+    await checkFigure(page, "Virtual cash", expected);
+    await checkFigure(page, "Realised P&L", "£89,568,316,034,195.85");
+  });
+});
+
 test("only the edited closed-trade question reaches Trader Builder after Send", { timeout: 240_000 }, async (t) => {
   require("./codexforge-brain-runtime.cjs");
   const { createJarvisChatService } = require("@/lib/codexforge/jarvis-chat/jarvis-chat-service.server");
@@ -662,6 +785,8 @@ test("only the edited closed-trade question reaches Trader Builder after Send", 
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   process.env.CODEXFORGE_JARVIS_CHAT_DETERMINISTIC_TEST_MODE = "1";
   process.env.CODEXFORGE_JARVIS_CHAT_DETERMINISTIC_TEST_SUFFIX = suffix;
+  process.env.CODEXFORGE_CREATOR_DETERMINISTIC_TEST_MODE = "1";
+  process.env.CODEXFORGE_CREATOR_DETERMINISTIC_TEST_SUFFIX = suffix;
   const local = createPrivateAlphaOllamaProviderAdapter();
   const useOllama = process.env.JARVIS_TRADE_TEST_OLLAMA === "1";
   const prompts = [];

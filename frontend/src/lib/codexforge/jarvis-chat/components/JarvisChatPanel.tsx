@@ -17,6 +17,7 @@ import {
 import { REVIEW_QUESTION_LIMIT } from "@/lib/codexforge/chatgpt/expert-review";
 import { EXPERT_REVIEW_PATH, storeExpertReviewQuestion } from "@/lib/codexforge/chatgpt/review-handoff";
 import { WebsiteCreatorPanel } from "@/lib/codexforge/creator/components";
+import { SavedNewsBriefReply } from "./SavedNewsBriefReply";
 import { JarvisAnswerProvenance } from "./JarvisAnswerProvenance";
 import { JarvisBrainRoutingSetting } from "./JarvisBrainRoutingSetting";
 import { JarvisMemorySuggestions } from "./JarvisMemorySuggestions";
@@ -160,6 +161,7 @@ type JarvisChatPanelProps = Readonly<{
       onWorkReply: (conversation: JarvisChatConversation) => void;
       getWorkEmailSource?: (text: string) => GmailMessageSource | undefined;
       renderWorkTools?: (composer: {
+        draft: string;
         hasDraft: boolean;
         unavailable: boolean;
         onPrepare: (text: string) => void;
@@ -258,6 +260,7 @@ function stateExplanation(conversation: JarvisChatConversation): string {
   const turn = latestTurn(conversation);
   switch (conversation.state) {
     case "binding":
+      if (turn?.newsBriefId === null) return "Jarvis is collecting the market news brief.";
       return turn?.brainRouting ? "Brain is choosing how to answer." : "Jarvis is preparing the request for your review.";
     case "awaiting_approval":
       return "Review the request, then approve it.";
@@ -283,6 +286,7 @@ function stateExplanation(conversation: JarvisChatConversation): string {
 }
 
 function turnExplanation(turn: JarvisChatTurn): string {
+  if (turn.newsBriefId === null) return "Jarvis is collecting the market news brief.";
   switch (turn.state) {
     case "binding":
       return "The exact local run is being prepared. Nothing has been approved or executed.";
@@ -343,6 +347,7 @@ function mutationNotice(
   if ("deleted" in result) return fallback;
   if (action === "create" || action === "append-turn") {
     const turn = latestTurn(result.conversation);
+    if (turn?.newsBriefId) return "Market news brief saved to this chat.";
     if (turn?.brainRouting && result.conversation.state === "ready") return "Reply saved to this chat.";
     if (turn?.brainRouting && (result.conversation.state === "failed" || result.conversation.state === "rejected")) {
       return turn.safeFailureMessage ?? "Jarvis could not complete this reply.";
@@ -1613,6 +1618,7 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
     return (
       <>
         {renderWorkTools?.({
+          draft,
           hasDraft: draft.length > 0,
           unavailable: !conversation || mutationLocked || Boolean(composerBlockedReason || activeExecutionId),
           onPrepare: (text) => {
@@ -1874,17 +1880,17 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
                     {turn.assistantMessage ? (
                       <article className={`${styles.message} ${styles.assistantMessage}`}>
                         <header><strong>Jarvis</strong><time dateTime={turn.assistantMessage.createdAt}>{formatTimestamp(turn.assistantMessage.createdAt)}</time></header>
-                        <p>{turn.assistantMessage.text}</p>
+                        {turn.newsBriefId ? <SavedNewsBriefReply text={turn.assistantMessage.text} briefId={turn.newsBriefId} /> : <p>{turn.assistantMessage.text}</p>}
                         {turn.brainRouting?.decision && <JarvisAnswerProvenance
                           decision={turn.brainRouting.decision}
                           origin={turn.brainRouting.resultOrigin}
                           localModel={turn.runBinding?.runtimeModel}
                         />}
                         <div className={styles.messageActions}>
-                          {!turn.brainRouting?.decision && <span className={styles.contextProvenance}>
+                          {!turn.newsBriefId && !turn.brainRouting?.decision && <span className={styles.contextProvenance}>
                             Reply model · {turn.runBinding?.runtimeModel ?? "Not recorded"}
                           </span>}
-                          {(!turn.brainRouting?.decision || turn.runBinding) && <span className={styles.contextProvenance}>
+                          {!turn.newsBriefId && (!turn.brainRouting?.decision || turn.runBinding) && <span className={styles.contextProvenance}>
                             Response context: {turn.contextMode === "conversation" ? "bounded earlier messages from this chat" : "no earlier messages"}
                           </span>}
                         </div>

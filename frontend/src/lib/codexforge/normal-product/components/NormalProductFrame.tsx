@@ -23,6 +23,8 @@ export function NormalProductFrame({
   activePath,
   workspace,
   statusLabel,
+  pageTitle,
+  description,
   primaryAction,
   secondaryActions = [],
   children,
@@ -30,6 +32,8 @@ export function NormalProductFrame({
   activePath: string;
   workspace?: NormalProductWorkspaceContext;
   statusLabel?: string;
+  pageTitle?: string;
+  description?: string;
   primaryAction?: NormalProductAction;
   secondaryActions?: readonly NormalProductAction[];
   children?: ReactNode;
@@ -69,9 +73,9 @@ export function NormalProductFrame({
             </span>
           </div>
           <h1 id={headingId} style={title}>
-            {area.label}
+            {pageTitle ?? area.label}
           </h1>
-          <p style={purpose}>{area.summary}</p>
+          <p style={purpose}>{description ?? area.summary}</p>
         </div>
 
         {workspace ? (

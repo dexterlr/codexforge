@@ -125,18 +125,21 @@ async function updateLedger(expected: string | null, next: (current: string | nu
 }
 
 export async function recordAction(expected: string | null, action: Action) {
+  const [intent] = readActions([action]);
   await updateLedger(expected, (current) => {
     const actions = decode(current);
-    apply(replay(actions), action);
-    actions.push(action);
+    apply(replay(actions), intent);
+    actions.push(intent);
     return actions;
   });
 }
 
 export async function restoreLedger(expected: string | null, incoming: Action[]) {
+  const actions = readActions(incoming);
+  replay(actions);
   await updateLedger(expected, (current) => {
-    const plan = restorePlan(current, incoming);
+    const plan = restorePlan(current, actions);
     if (plan !== "new" && plan !== "extend") throw new Error("This file cannot extend the saved ledger.");
-    return incoming;
+    return actions;
   });
 }

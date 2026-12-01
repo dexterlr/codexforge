@@ -14,7 +14,7 @@ import { sanitizeJarvisChatTestSuffix } from "./jarvis-chat-policy";
 import { createJarvisChatService, type JarvisChatService } from "./jarvis-chat-service.server";
 
 // Next can keep services across hot reloads. Use a new registry when their turn contract changes.
-const REGISTRY_VERSION = 3;
+const REGISTRY_VERSION = 4;
 const REGISTRY_KEY = Symbol.for(`codexforge.jarvis-chat.runtime-registry.v${REGISTRY_VERSION}`);
 const MAXIMUM_RUNTIME_SERVICES = 16;
 
@@ -140,6 +140,10 @@ export function getJarvisChatRuntimeService(): JarvisChatService {
         persistence: createJarvisChatPersistence(),
         lifecycle: createJarvisChatLifecycleAdapter(),
         brainRouter: prepareBrainChatTurn,
+        saveNewsBrief: async (input) => {
+          const { saveDailyBrief } = await import("../trading-research/daily-brief.server");
+          return saveDailyBrief(input);
+        },
       });
   cache.register(identity.key, service);
   return service;

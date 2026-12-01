@@ -1,13 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { MarketQuote, MarketScan } from "@/lib/codexforge/trading-research/market-scan-types";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { marketQuoteFreshUntil, marketQuoteIsStale, type MarketQuote, type MarketScan } from "@/lib/codexforge/trading-research/market-scan-types";
+import { marketFeedLabels as feedLabels, scanChatEvidence } from "@/lib/codexforge/trading-research/scan-chat-evidence";
 import chatStyles from "@/lib/codexforge/jarvis-chat/components/JarvisChatPanel.module.css";
 import styles from "./TradingMarketScan.module.css";
 import text from "./TradingText.module.css";
+import { SavedBriefHistory } from "./SavedBriefHistory";
 
-const feedLabels = { stocks: "Stocks", fx: "Currencies", crypto: "Crypto", news: "News" };
 const refreshInterval = 5 * 60 * 1000;
+// Hydration is a one-time transition. React supplies the server snapshot until handlers attach.
+const subscribeToHydration = () => () => {};
 const valueFormat = new Intl.NumberFormat("en-GB", { maximumSignificantDigits: 9 });
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
   day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
@@ -19,36 +22,18 @@ function observation(quote: MarketQuote) {
   return timeFormat.format(new Date(quote.observedAt));
 }
 
-function snapshotEvidence(scan: MarketScan) {
-  const lines = [`Market scan retrieved ${timeFormat.format(new Date(scan.scannedAt))}.`];
-  for (const quote of scan.quotes) {
-    lines.push(`${quote.label} (${quote.symbol}): ${valueFormat.format(quote.value)} ${quote.unit}, ${observation(quote)}, ${quote.source}${quote.stale ? " [stale]" : ""}.`);
-  }
-  if (scan.issues.length) {
-    const feeds = [...new Set(scan.issues.map((issue) => feedLabels[issue.feed]))];
-    lines.push(`Incomplete coverage: ${feeds.join(", ")}.`);
-  }
-  for (const headline of scan.headlines) {
-    lines.push(`${headline.source} (${headline.publishedAt.slice(0, 10)}): ${JSON.stringify(headline.title)}`);
-  }
-  let evidence = "";
-  for (const line of lines) {
-    const next = evidence ? evidence + "\n" + line : line;
-    if (next.length <= 900) evidence = next;
-  }
-  return evidence;
-}
-
 type Props = {
   onUseEvidence: (evidence: string) => void;
   canUseEvidence: boolean;
 };
 
 export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
+  const ready = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const [snapshot, setSnapshot] = useState<MarketScan | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(false);
+  const [assessedAt, setAssessedAt] = useState(0);
   const pending = useRef<AbortController | null>(null);
 
   const scan = useCallback(async () => {
@@ -64,7 +49,10 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
       });
       if (!response.ok) throw new Error();
       const result: MarketScan = await response.json();
-      if (!controller.signal.aborted) setSnapshot(result);
+      if (!controller.signal.aborted) {
+        setAssessedAt(Date.now());
+        setSnapshot(result);
+      }
     } catch {
       if (!controller.signal.aborted) setError("The scan could not be retrieved. Try scanning again.");
     } finally {
@@ -76,6 +64,19 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
   }, []);
 
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    if (!snapshot) return;
+    const expiries = snapshot.quotes.filter(quote => !marketQuoteIsStale(quote, assessedAt))
+      .map(quote => marketQuoteFreshUntil(quote.precision, quote.observedAt));
+    if (!expiries.length) return;
+    const tick = () => setAssessedAt(Date.now());
+    const timeout = window.setTimeout(tick, Math.max(0, Math.min(...expiries) - Date.now() + 1));
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [snapshot, assessedAt]);
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => { void scan(); }, refreshInterval);
@@ -90,13 +91,15 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
         <div>
           <h2 id="market-scan-title" className={chatStyles.panelTitle}>Markets and news</h2>
           <p className={chatStyles.panelSummary}>Check the U.S. stock market ETF (VTI), GBP/USD, Bitcoin and releases from the Bank of England and Federal Reserve.</p>
+          <p className={chatStyles.fieldHelp}>Jarvis checks for a daily brief from 08:00 London time while it’s running. Ask Jarvis “what’s changed since yesterday?” to open the comparison.</p>
         </div>
-        <button type="button" className={chatStyles.primaryButton} disabled={loading} onClick={() => void scan()}>
+        <button type="button" className={chatStyles.primaryButton} disabled={!ready || loading} onClick={() => void scan()}>
           {loading ? "Scanning…" : "Scan markets and news"}
         </button>
       </header>
+      <SavedBriefHistory />
       <label className={styles.refresh}>
-        <input type="checkbox" checked={autoRefresh} onChange={(event) => {
+        <input type="checkbox" disabled={!ready} checked={autoRefresh} onChange={(event) => {
           setAutoRefresh(event.target.checked);
           if (event.target.checked) void scan();
         }} />
@@ -105,7 +108,7 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
       <div role="status" className={chatStyles.fieldHelp}>
         {loading ? "Checking sources…" : snapshot ? (
           <>Scan retrieved <time dateTime={snapshot.scannedAt}>{timeFormat.format(new Date(snapshot.scannedAt))}</time>.</>
-        ) : "No scan yet."}
+        ) : ready ? "No scan yet." : "Preparing scan controls…"}
       </div>
       {error && <p role="alert" className={chatStyles.errorNotice}>{error} {snapshot && "The previous scan is still shown."}</p>}
       {snapshot && (
@@ -119,7 +122,7 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
                   <p className={styles.price}><strong>{valueFormat.format(quote.value)}</strong> {quote.unit}</p>
                   <p>{quote.group === "crypto" && quote.precision === "time" ? "Last trade" : "As of"}{" "}
                     <time dateTime={quote.observedAt}>{observation(quote)}</time>
-                    {quote.stale && <strong className={styles.stale}> · Stale observation</strong>}
+                    {marketQuoteIsStale(quote, assessedAt) && <strong className={styles.stale}> · Stale observation</strong>}
                   </p>
                   <a className={styles.source} href={quote.sourceUrl} target="_blank" rel="noreferrer">{quote.source}</a>
                 </li>
@@ -153,7 +156,7 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
           {hasEvidence && (
             <div className={chatStyles.buttonRow}>
               <button type="button" className={chatStyles.secondaryButton} disabled={!canUseEvidence || loading}
-                onClick={() => onUseEvidence(snapshotEvidence(snapshot))}>
+                onClick={() => onUseEvidence(scanChatEvidence(snapshot, Date.now(), Boolean(error)))}>
                 Use scan in Trader Builder
               </button>
             </div>

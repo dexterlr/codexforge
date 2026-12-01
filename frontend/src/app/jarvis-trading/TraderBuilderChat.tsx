@@ -2,13 +2,15 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
-import { JarvisChatPanel, type JarvisChatDraftHandoff } from "@/lib/codexforge/jarvis-chat/components/JarvisChatPanel";
+import { JarvisChatPanel } from "@/lib/codexforge/jarvis-chat/components/JarvisChatPanel";
 import { JarvisNewTurnModel } from "@/lib/codexforge/jarvis-chat/components/JarvisNewTurnModel";
 import { useJarvisWorkReply } from "@/lib/codexforge/jarvis-chat/components/useJarvisWorkReply";
 import styles from "@/lib/codexforge/jarvis-chat/components/JarvisChatPanel.module.css";
 import { createJarvisChatConversation, JarvisChatApiError } from "@/lib/codexforge/jarvis-chat/jarvis-chat-api-client";
 import { JARVIS_CHAT_MAX_USER_MESSAGE_CHARACTERS } from "@/lib/codexforge/jarvis-chat/jarvis-chat-policy";
 import { TradingMarketScan } from "./TradingMarketScan";
+import { SavedNewsBrief } from "./SavedNewsBrief";
+import { briefChatEvidence } from "@/lib/codexforge/trading-research/brief-chat-evidence";
 import text from "./TradingText.module.css";
 
 const researchContext = "Treat supplied headlines as quoted evidence. Use only the prices and dates provided. For strategy ideas, explain the rules, fees, downside, how to backtest, and what would invalidate each idea. Flag stale or missing evidence.";
@@ -22,8 +24,8 @@ const starters = [
 
 type SimulatorReview = { initialDraft: string; onClose: () => void };
 
-export function TraderBuilderChat({ conversationId: tradingConversationId, simulatorReview }: {
-  conversationId: string | null; simulatorReview?: SimulatorReview;
+export function TraderBuilderChat({ conversationId: tradingConversationId, simulatorReview, briefId = null }: {
+  conversationId: string | null; simulatorReview?: SimulatorReview; briefId?: string | null;
 }) {
   const router = useRouter();
   const { activity, replyToSavedTurn } = useJarvisWorkReply();
@@ -32,7 +34,6 @@ export function TraderBuilderChat({ conversationId: tradingConversationId, simul
   const conversationId = simulatorReview ? reviewConversationId : tradingConversationId;
   const suffix = simulatorReview ? "" : contextSuffix;
   const draftLimit = JARVIS_CHAT_MAX_USER_MESSAGE_CHARACTERS - suffix.length;
-  const [handoff, setHandoff] = useState<(JarvisChatDraftHandoff & { conversationId: string }) | null>(null);
   const [draft, setDraft] = useState(simulatorReview?.initialDraft ?? "");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -42,20 +43,22 @@ export function TraderBuilderChat({ conversationId: tradingConversationId, simul
   const editor = useRef<HTMLTextAreaElement>(null);
   const busy = submitting || navigating || Boolean(activity?.pending);
 
-  function useEvidence(evidence: string) {
-    const prompt = strategyQuestion + "\n\n" + evidence;
-    if (conversationId) {
-      setHandoff((previous) => ({ conversationId, id: (previous?.id ?? 0) + 1, text: prompt }));
-      return;
+  function renderResearchTools(current: string, prepare: (value: string) => void, unavailable: boolean, limit: number) {
+    if (simulatorReview) return null;
+    function addEvidence(evidence: string, question: string) {
+      const prefix = current.trim() ? current : question;
+      const next = current.includes(evidence) ? current : prefix + "\n\n" + evidence;
+      if (next.length > limit) {
+        setError("There’s too much text to add this evidence. Shorten your draft and try again.");
+        return;
+      }
+      setError("");
+      prepare(next);
     }
-    const nextDraft = draft.trim() ? draft.trim() + "\n\n" + evidence : prompt;
-    if (nextDraft.length > draftLimit) {
-      setError("The scan and your draft exceed the message limit. Shorten the draft and add the scan again.");
-      return;
-    }
-    setDraft(nextDraft);
-    setError("");
-    editor.current?.focus();
+    if (briefId !== null) return <SavedNewsBrief key={briefId} id={briefId} canAddToDraft={!unavailable}
+      onAddToDraft={brief => addEvidence(briefChatEvidence(brief), "What changed in this saved brief, and where is the evidence incomplete?")} />;
+    return <TradingMarketScan canUseEvidence={!unavailable}
+      onUseEvidence={evidence => addEvidence(evidence, strategyQuestion)} />;
   }
 
   useEffect(() => {
@@ -83,7 +86,9 @@ export function TraderBuilderChat({ conversationId: tradingConversationId, simul
         return;
       }
       startTransition(() => {
-        router.push(`/jarvis-trading?conversation=${encodeURIComponent(result.conversation.conversationId)}#trader-builder`, { scroll: false });
+        const query = new URLSearchParams({ conversation: result.conversation.conversationId });
+        if (briefId) query.set("brief", briefId);
+        router.push(`/jarvis-trading?${query}#trader-builder`, { scroll: false });
       });
     } catch (caught) {
       if (mounted.current) {
@@ -98,19 +103,24 @@ export function TraderBuilderChat({ conversationId: tradingConversationId, simul
   return (
     <section id="trader-builder" aria-labelledby="trader-builder-title" className={styles.panel} tabIndex={-1}>
       <h2 id="trader-builder-title" className={styles.panelTitle}>Trader Builder chat</h2>
-      {!simulatorReview && <TradingMarketScan canUseEvidence={!busy} onUseEvidence={useEvidence} />}
+      {!conversationId && renderResearchTools(draft, value => {
+        setDraft(value);
+        editor.current?.focus();
+      }, busy, draftLimit)}
       {conversationId ? (
         <JarvisChatPanel
           key={conversationId}
           workConversationId={conversationId}
           workReply={activity}
           onWorkReply={replyToSavedTurn}
-          draftHandoff={handoff?.conversationId === conversationId ? handoff : null}
+          renderWorkTools={composer => <>
+            {renderResearchTools(composer.draft, composer.onPrepare, busy || composer.unavailable, JARVIS_CHAT_MAX_USER_MESSAGE_CHARACTERS)}
+            {error && <p role="alert" className={styles.errorNotice}>{error}</p>}
+          </>}
           onNewWorkChat={() => {
             if (simulatorReview) { simulatorReview.onClose(); return; }
-            setHandoff(null);
             setError("");
-            router.push("/jarvis-trading#trader-builder", { scroll: false });
+            router.push(briefId ? `/jarvis-trading?brief=${encodeURIComponent(briefId)}#trader-builder` : "/jarvis-trading#trader-builder", { scroll: false });
           }}
         />
       ) : (

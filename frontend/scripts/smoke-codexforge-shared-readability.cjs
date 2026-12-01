@@ -1471,8 +1471,12 @@ async function main() {
   }
 }
 
-const workerRoot = process.env.CODEXFORGE_READABILITY_SMOKE_ROOT;
-(workerRoot ? runBrowser(workerRoot) : main()).then(() => process.exit(process.exitCode ?? 0), (error) => {
-  console.error(error);
-  process.exit(1);
-});
+module.exports = { fixtures, routingTurn, routingReply, updateRoutingConversation, until, evaluatePage, pressKey };
+
+if (require.main === module) {
+  const workerRoot = process.env.CODEXFORGE_READABILITY_SMOKE_ROOT;
+  (workerRoot ? runBrowser(workerRoot) : main()).then(() => process.exit(process.exitCode ?? 0), (error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

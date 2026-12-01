@@ -8,6 +8,7 @@ import {
   serializeJarvisChatCanonicalJson,
 } from "./jarvis-chat-crypto";
 import { buildJarvisChatProviderEnvelope } from "./jarvis-chat-envelope.server";
+import { describeNewsBrief, requestsMarketNewsBrief, type JarvisNewsBriefSnapshot } from "./jarvis-news-brief";
 import {
   buildJarvisChatConversationResponseDigest,
   createJarvisChatPersistence,
@@ -25,7 +26,6 @@ import {
   JARVIS_CHAT_MAX_TITLE_CHARACTERS,
   JARVIS_CHAT_MAX_TURNS,
   JarvisChatPolicyError,
-  normalizeJarvisChatUserMessage,
   validateJarvisChatActionInput,
   validateJarvisChatCreateInput,
   validateJarvisChatIdempotencyKey,
@@ -41,6 +41,7 @@ import {
   type JarvisChatActionResult,
   type JarvisChatAuditEvent,
   type JarvisChatBrainDecision,
+  type JarvisChatBrainMode,
   type JarvisChatConversation,
   type JarvisChatConversationState,
   type JarvisChatConversationSummary,
@@ -84,6 +85,7 @@ type ServiceOptions = Readonly<{
   lifecycle?: JarvisChatLifecycleAdapter;
   now?: () => number;
   brainRouter?: JarvisChatBrainRouter;
+  saveNewsBrief?: (input: { requestId: string }) => Promise<JarvisNewsBriefSnapshot>;
 }>;
 
 const ACTION_BY_INPUT: Readonly<Record<JarvisChatActionInput["action"], JarvisChatMutationAction>> = {
@@ -388,6 +390,18 @@ function brainTurnKey(
 
 function requestDigest(value: unknown): string {
   return hashJarvisChatCanonicalJson(value);
+}
+
+function routeNewTurn(
+  input: { message: string; brainMode?: JarvisChatBrainMode; gmailSource?: JarvisChatMessage["gmailSource"] },
+  conversationId: string, turnId: string, ownershipBindingId: string
+): Pick<JarvisChatTurn, "brainRouting" | "newsBriefId"> {
+  if (input.brainMode !== "local-only" && !input.gmailSource && requestsMarketNewsBrief(input.message)) return { newsBriefId: null };
+  if (input.brainMode !== "on" && input.brainMode !== "local-only") return {};
+  return { brainRouting: {
+    mode: input.brainMode, turnKey: brainTurnKey(conversationId, turnId, ownershipBindingId),
+    decision: null, resultOrigin: null,
+  } };
 }
 
 function safeProviderFailure(error: unknown): Readonly<{
@@ -731,6 +745,36 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
     recovery: RecoveryCompletion | null = null,
     recovering = false
   ): Promise<JarvisChatMutationResult> {
+    const pendingTurn = current.turns.at(-1)!;
+    if (pendingTurn.newsBriefId === null) {
+      assertOperation(current, action, keyHash, digest);
+      assertLifecycleEvidenceCapacity(current, recovery ? 2 : 1, recovery ? 3 : 1);
+      let answer: string;
+      let newsBriefId: string;
+      try {
+        if (!options.saveNewsBrief) throw new Error("No news source configured.");
+        const brief = await options.saveNewsBrief({ requestId: pendingTurn.turnId });
+        answer = describeNewsBrief(brief, containsPrivateAlphaSecretLikeContent);
+        if (containsPrivateAlphaSecretLikeContent(answer)) throw new Error("Unexpected sensitive source content.");
+        newsBriefId = brief.id;
+      } catch {
+        throw new JarvisChatPolicyError(503, "news_brief_unavailable", "Jarvis could not confirm the saved market news brief. Retry this message to recover the same request.");
+      }
+      const at = nextTimestamp(current.updatedAt, now);
+      const event = audit(current, {
+        eventType: "turn.output_received", actor: "system", resultingState: "ready", timestamp: at,
+        sourceRunId: null, summary: "Jarvis answered from the saved market news brief.",
+      });
+      const completed = await commitCompletion(current, {
+        state: "ready",
+        turns: [...current.turns.slice(0, -1), {
+          ...pendingTurn, newsBriefId, state: "succeeded",
+          assistantMessage: message("assistant", answer, at), updatedAt: at,
+        }],
+        auditEvents: [...current.auditEvents, event],
+      }, { action, keyHash, requestDigest: digest, responseStatus, updatedAt: at }, recovery);
+      return { ...completed, responseStatus };
+    }
     const prepared = await freezeBrainDecision(
       current,
       action,
@@ -1350,16 +1394,7 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
         safeFailureMessage: null,
         requestedAt: createdAt,
         updatedAt: createdAt,
-        ...(input.brainMode === "on" || input.brainMode === "local-only"
-          ? {
-              brainRouting: {
-                mode: input.brainMode,
-                turnKey: brainTurnKey(conversationId, turnId, ownershipBindingId),
-                decision: null,
-                resultOrigin: null,
-              },
-            }
-          : {}),
+        ...routeNewTurn(input, conversationId, turnId, ownershipBindingId),
       };
       const firstAudit: JarvisChatAuditEvent = {
         auditId: makeJarvisChatHexId(12),
@@ -1626,20 +1661,7 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
             safeFailureMessage: null,
             requestedAt: at,
             updatedAt: at,
-            ...(input.brainMode === "on" || input.brainMode === "local-only"
-              ? {
-                  brainRouting: {
-                    mode: input.brainMode,
-                    turnKey: brainTurnKey(
-                      current.conversationId,
-                      turnId,
-                      ownershipBindingId
-                    ),
-                    decision: null,
-                    resultOrigin: null,
-                  },
-                }
-              : {}),
+            ...routeNewTurn(input, current.conversationId, turnId, ownershipBindingId),
           };
           const event = audit(current, {
             eventType: "turn.requested",
