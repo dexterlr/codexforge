@@ -12,24 +12,59 @@ const projectLead = /^(?:in|for) (?:the |our )?[\p{L}]+ (?:booking |scheduling |
 const failedCheckLead = /^(?:(?:our|the|my) )?(?:interval )?overlap (?:check|test|validation) (?:has |still )?failed\.\s+/u;
 const comparisonLead = /^(?:(?:how (?:do|can|should) (?:we|i|you) |(?:can|could) you |please )?(?:check|tell|determine|test) (?:if|whether) |(?:when )?(?:do|does|would|will|could|can|are) )/u;
 const commonAxis = /\s+(?:(?:in|on|using) (?:the |a )?(?:same|common|shared|single) (?:time ?zone|timeline|time axis|coordinate system|time coordinate system)|both in utc)(?=$| (?:overlap|conflict|collide|intersect))/u;
-const pairSubject = /^(?:(?:these|the|my|our) )?(?:(?:two|2|both|a pair of) )?(?:nonempty )?half-open (?:nonempty )?(?:meeting |booking |time )?(?:intervals|meetings|bookings|slots)(?: a and b)?$/u;
-const numericPair = /\s+\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)\s*(?:and|&)\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/u;
+const pairSubject = /^(?:(?:these|the|my|our) )?(?:(?:two|2|both|a pair of) )?(?:nonempty )?(?:half-open )?(?:nonempty )?(?:meeting |booking |time )?(?:intervals|meetings|bookings|slots)(?: a and b)?$/u;
+const numericPair = /(?:^|\s+)\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)\s*(?:and|&)\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/u;
+const timeQualifier = / at \d{1,2}(?::[0-5]\d)? and \d{1,2}(?::[0-5]\d)?$/u;
+type IntervalPair = { startA: number; endA: number; startB: number; endB: number };
+type IntervalTask = { pair: IntervalPair | null };
+
+/** Compare decimals as integers at a common scale. Converting the original decimal
+ * strings to binary floats could silently turn a small overlap into a shared endpoint. */
+function exactPair(literals: string[]): IntervalPair | null {
+  const decimals = literals.map(literal => {
+    const [whole, fractional = ""] = literal.split(".");
+    return { whole, fraction: fractional.replace(/0+$/u, "") };
+  });
+  const scale = Math.max(...decimals.map(value => value.fraction.length));
+  const ticks = decimals.map(({ whole, fraction }) => Number(whole + fraction.padEnd(scale, "0")));
+  const [startA, endA, startB, endB] = ticks;
+  if (!ticks.every(Number.isSafeInteger) || startA >= endA || startB >= endB) return null;
+  return { startA, endA, startB, endB };
+}
 
 /** The completed check concerns two nonempty intervals on one axis. Consume the whole
  * question so an extra interval, endpoint exception or conversion cannot extend that proof. */
-export function halfOpenTask(text: string) {
-  const question = text.normalize("NFKC").toLowerCase().replace(/[\u2010\u2011]/gu, "-")
+export function parseHalfOpenTask(text: string): IntervalTask | null {
+  // Preserve the meaning of literal coordinates (e.g. a superscript is not another digit).
+  const request = text.normalize("NFC").toLowerCase().replace(/[\u2010\u2011]/gu, "-")
     .trim().replace(/\s+/gu, " ").replace(/\bnon[- ]empty\b/gu, "nonempty").replace(/\bhalf open\b/gu, "half-open")
-    .replace(/[?.!]$/u, "").replace(projectLead, "").replace(failedCheckLead, "").replace(comparisonLead, "").replace(commonAxis, "")
-    .replace(/ at \d{1,2}(?::[0-5]\d)? and \d{1,2}(?::[0-5]\d)?$/u, "");
-  const comparison = /^(.+?) (?:overlap(?:ping)?|conflict(?:ing)?|collide|intersect)(?: (?:each other|with each other|one another))?$/u.exec(question);
-  if (!comparison) return false;
+    .replace(/[?.!]$/u, "").replace(projectLead, "").replace(failedCheckLead, "");
+  const question = request.replace(comparisonLead, "").replace(commonAxis, "");
+  const comparison = /^(.+?) (?:overlap(?:ping)?|conflict(?:ing)?|collide|intersect)(?: (?:each other|with each other|one another))?$/u.exec(question.replace(timeQualifier, ""));
+  if (!comparison) return null;
   const subject = comparison[1];
   const bounds = numericPair.exec(subject);
-  if (!bounds) return pairSubject.test(subject);
-  const [startA, endA, startB, endB] = bounds.slice(1).map(Number);
-  return [startA, endA, startB, endB].every(Number.isFinite) && startA < endA && startB < endB &&
-    pairSubject.test(subject.slice(0, bounds.index));
+  if (!bounds) return /\bhalf-open\b/u.test(subject) && pairSubject.test(subject) ? { pair: null } : null;
+  // Two literal [start,end) ranges carry their own endpoint convention.
+  const subjectName = subject.slice(0, bounds.index);
+  if (subjectName && !pairSubject.test(subjectName)) return null;
+  const pair = exactPair(bounds.slice(1));
+  if (!pair) return null;
+  const asksForResult = !/^(?:how|when)\b/u.test(request) &&
+    (comparisonLead.test(request) || text.trimEnd().endsWith("?")) && !timeQualifier.test(question);
+  return { pair: asksForResult ? pair : null };
+}
+
+export function halfOpenTask(text: string) {
+  return parseHalfOpenTask(text) !== null;
+}
+
+export function intervalAnswer({ startA, endA, startB, endB }: IntervalPair, receiptId: string) {
+  let answer: string;
+  if (startA < endB && startB < endA) answer = "Yes. The two half-open intervals overlap.";
+  else if (endA === startB || endB === startA) answer = "No. The intervals touch at an excluded endpoint.";
+  else answer = "No. There is a gap between the intervals.";
+  return answer + " Checked method [" + receiptId + "].";
 }
 
 const endpoints = ["a.start", "a.end", "b.start", "b.end"];
@@ -114,8 +149,9 @@ export function readCheckedIntervalMethod(evidenceKey: string) {
       const review = completed(record.receiptId);
       if (!review || fingerprint(review.text) !== record.responseDigest) continue;
       const predicate = checkIntervalPredicate(review.text);
-      if (predicate) return "For two nonempty half-open intervals in the same time coordinate system, test " + predicate +
-        ". Touching endpoints do not overlap. Checked locally against all 36 endpoint cases. Teacher receipt " + record.receiptId + ".";
+      if (predicate) return { receiptId: record.receiptId,
+        guidance: "For two nonempty half-open intervals in the same time coordinate system, test " + predicate +
+          ". Touching endpoints do not overlap. Checked locally against all 36 endpoint cases. Teacher receipt " + record.receiptId + "." };
     }
   } finally { root.close(); }
 }

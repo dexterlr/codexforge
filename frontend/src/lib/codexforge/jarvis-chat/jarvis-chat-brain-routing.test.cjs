@@ -330,7 +330,7 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
       expectedRevision: memoryReplay.conversation.revision,
       message: "Apply the local method to the corrected plan.",
       contextMode: "conversation",
-      brainMode: "on",
+      brainMode: "local-only",
     };
     failNextDecisionPublication = true;
     await assert.rejects(
@@ -348,6 +348,9 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
     );
     const localTurn = local.conversation.turns.at(-1);
     assert.equal(localTurn.brainRouting.decision.route, "local");
+    assert.equal(localTurn.brainRouting.mode, "local-only");
+    assert.equal(brain.calls.at(-2).localOnly, true);
+    assert.equal(brain.calls.at(-1).localOnly, true);
     assert.equal(localTurn.brainRouting.resultOrigin, null);
     assert.equal(brain.calls.at(-1).turnKey, brain.calls.at(-2).turnKey);
     assert.equal(brain.calls.at(-2).recovering, undefined);
@@ -381,6 +384,7 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
       "brain-teacher-append-key"
     );
     const teacherTurn = teacher.conversation.turns.at(-1);
+    assert.equal(brain.calls.at(-1).localOnly, undefined, "one private turn must not change the following turn");
     assert.equal(teacherTurn.userMessage.text, teacherInput.message);
     assert.equal(teacherTurn.brainRouting.decision.teacherModel, "synthetic-chatgpt-teacher");
     assert.equal(teacherTurn.brainRouting.decision.inputTokens, 41);
@@ -413,7 +417,7 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
       expectedRevision: ordinaryCompleted.conversation.revision,
       message: "Use explicit recovery for this local route.",
       contextMode: "conversation",
-      brainMode: "on",
+      brainMode: "local-only",
     };
     await assert.rejects(
       service.actOnConversation(
@@ -426,12 +430,14 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
     const interrupted = await service.getConversation(created.conversation.conversationId);
     assert.equal(interrupted.state, "binding");
     assert.equal(interrupted.turns.at(-1).brainRouting.decision, null);
+    assert.equal(interrupted.turns.at(-1).brainRouting.mode, "local-only");
     const recovered = await service.actOnConversation(
       created.conversation.conversationId,
       { action: "recover-turn", expectedRevision: interrupted.revision },
       "brain-recovery-action-key"
     );
     assert.equal(brain.calls.at(-1).recovering, true);
+    assert.equal(brain.calls.at(-1).localOnly, true);
     assert.equal(recovered.conversation.turns.at(-1).brainRouting.decision.route, "local");
     const recoveryCompleted = await approveAndExecute(
       service,
@@ -467,6 +473,15 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
     assert.equal(reopened.turns[4].brainRouting.resultOrigin, "ollama-local");
     assert.deepEqual(lifecycle.counts(), { bindCalls: 5, approveCalls: 4, executeCalls: 4 });
 
+    const privateInput = { ...createInput, brainMode: "local-only" };
+    const privateKey = "brain-local-only-create-key";
+    const privateResult = await service.createConversation(privateInput, privateKey);
+    assert.equal(brain.calls.at(-1).localOnly, true);
+    assert.equal(privateResult.conversation.turns[0].brainRouting.mode, "local-only");
+    assert.equal(privateResult.conversation.turns[0].brainRouting.decision.route, "memory");
+    await assert.rejects(service.createConversation(createInput, privateKey), { code: "idempotency_conflict" });
+    assert.equal((await service.createConversation(privateInput, privateKey)).replayed, true);
+
     const originalFetch = global.fetch;
     try {
       global.fetch = async () => new Response(JSON.stringify({ ok: true, result: reopened }), {
@@ -474,6 +489,7 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
         headers: { "content-type": "application/json" },
       });
       const browserRead = await fetchJarvisChatConversation(reopened.conversationId);
+      assert.equal(browserRead.turns[1].brainRouting.mode, "local-only");
       assert.equal(browserRead.turns[2].brainRouting.decision.teacherModel, "synthetic-chatgpt-teacher");
 
       const crossed = JSON.parse(JSON.stringify(reopened));
@@ -482,6 +498,12 @@ test("opted-in Brain decisions freeze once, survive retry, and preserve exact re
         status: 200,
         headers: { "content-type": "application/json" },
       });
+      await assert.rejects(
+        fetchJarvisChatConversation(reopened.conversationId),
+        /crossed its Brain route provenance/u
+      );
+      crossed.turns[2].brainRouting.resultOrigin = "brain-teacher-guided-local";
+      crossed.turns[2].brainRouting.mode = "local-only";
       await assert.rejects(
         fetchJarvisChatConversation(reopened.conversationId),
         /crossed its Brain route provenance/u

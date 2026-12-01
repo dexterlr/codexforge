@@ -31,6 +31,8 @@ const notes = [purchase, bookings, proofs].join("\n\n");
 const noteFile = path.join("docs", "development", "project-memory.md");
 const question = "For the amber booking check, do these half-open meeting intervals overlap?";
 const variation = "In the amber booking check, would two half-open bookings conflict at 11 and 12?";
+const numeric = pair => "For the amber booking check, do two nonempty half-open intervals " + pair + " overlap?";
+const touching = numeric("[7, 12) and [12, 15)");
 const method = "Method: Two half-open intervals overlap if a.start < b.end and b.start < a.end.\nCheck: Adjoining intervals do not overlap.";
 const purchasePrompt = (start, reserve, cost, fee) => "In a fictional ledger I have £" + start + ". After keeping £" + reserve +
   " as a reserve, I may buy whole items at £" + cost + " each, with one flat £" + fee + " purchase fee. " +
@@ -64,6 +66,40 @@ async function fixture(t) {
       assert.equal(result.evidenceKey, learnedKey);
       assert.equal((await lookup("Do the half-open bookings overlap if zero-duration intervals are valid?")).guidance, "");
       assert.equal((await lookup("Calculate a paint colour for my office.")).guidance, "");
+    });
+    await t.test("a current receipt answers numeric overlap using exact endpoint comparisons after restart", async () => {
+      for (const [pair, expected] of [
+        ["[7, 12) and [12, 15)", /^No\..*touch/], ["[12, 15) and [7, 12)", /^No\..*touch/],
+        ["[-4, -1) and [0, 6)", /^No\..*gap/], ["[3, 4) and [0, 2)", /^No\..*gap/],
+        ["[1, 4) and [3, 6)", /^Yes\..*overlap/], ["[0, 8) and [2, 3)", /^Yes\..*overlap/],
+        ["[-1.5, 0.20) and [-1.50, 0.2)", /^Yes\..*overlap/],
+        ["[9007199254740988, 9007199254740990) and [9007199254740990, 9007199254740991)", /^No\..*touch/],
+        ["[-9007199254740991, -9007199254740989) and [-9007199254740990, 0)", /^Yes\..*overlap/],
+        // These distinct internal endpoints round to the same binary float if parsed as decimals.
+        ["[8.0, 8.000000000000002) and [8.000000000000001, 8.000000000000003)", /^Yes\..*overlap/]
+      ]) {
+        const result = await lookup(numeric(pair));
+        assert.match(result.answer, expected, pair);
+        assert.ok(result.answer.includes("[" + receiptId + "]"), pair);
+        assert.equal(result.evidenceKey, learnedKey);
+      }
+      for (const prompt of [
+        numeric("[9007199254740991, 9007199254740993) and [9007199254740992, 9007199254740994)"),
+        numeric("[-9007199254740992, 0) and [-2, -1)"),
+        numeric("[1.00000000000000001, 1.00000000000000003) and [0, 2)"),
+        numeric("[2², 24) and [10, 23)"), numeric("[0, 1] and [1, 2)"),
+        touching.replace("nonempty half-open", "closed"),
+        numeric("[2, 2) and [1, 4)"), numeric("[4, 1) and [2, 6)"),
+        touching + " Return only JSON.", touching.replace("overlap?", "overlap at 11 and 12?"),
+        touching.replace("do two", "when do two")
+      ]) assert.equal((await lookup(prompt)).answer, null, prompt);
+      for (const phrase of ["intervals ", ""]) {
+        const notation = touching.replace("two nonempty half-open intervals ", phrase);
+        assert.match((await lookup(notation)).answer, /^No\..*touch/);
+      }
+      const how = await lookup(touching.replace("do two", "how do I test whether two"));
+      assert.equal(how.answer, null);
+      assert.ok(how.guidance.includes(receiptId));
     });
     await t.test("both nonempty spellings can promote and reuse the checked pair method", async () => {
       const scopedQuestion = spelling => "For the amber booking check, do two " + spelling + " half-open intervals overlap in the same time zone?";
@@ -115,6 +151,7 @@ async function fixture(t) {
       const changed = await lookup(variation);
       assert.notEqual(changed.evidenceKey, evidenceKey);
       assert.equal(changed.guidance, "");
+      assert.equal((await lookup(touching)).answer, null);
       assert.equal((await remember({ question, method, receiptId, evidenceKey })).status, "provisional");
       fs.writeFileSync(noteFile, notes + "\n## 2026-12-01 — Competing convention\nDecision: Count touching appointments as overlapping for the amber booking check.\n");
       const conflicted = await lookup(variation);
@@ -125,6 +162,7 @@ async function fixture(t) {
       writeDecisionSupersession(decision, "Use closed intervals for the amber booking check.");
       const revised = await lookup(variation);
       assert.equal(revised.guidance, "");
+      assert.equal((await lookup(touching)).answer, null);
       assert.notEqual(revised.evidenceKey, evidenceKey);
       const history = await lookup("Decision history for the amber booking check");
       assert.match(history.answer, /Current decision[^\n]*Use closed intervals/);
@@ -144,11 +182,22 @@ async function fixture(t) {
       assert.equal((await remember({ question: unscoped, method, receiptId, evidenceKey: before.evidenceKey })).status, "verified");
       const learned = await lookup(unscoped);
       assert.ok(learned.guidance.includes(receiptId));
+      const specific = "Do two half-open intervals [7, 12) and [12, 15) overlap?";
+      assert.ok((await lookup(specific)).answer.includes(receiptId));
       const receipts = path.join(".codexforge", "chatgpt-review-receipts");
       const file = fs.readdirSync(receipts, { recursive: true }).find(file => file.endsWith(receiptId.split("/")[1] + ".json"));
-      fs.unlinkSync(path.join(receipts, file));
+      const receiptFile = path.join(receipts, file);
+      const original = fs.readFileSync(receiptFile);
+      const changed = JSON.parse(original);
+      changed.review.text = method.replace("a.start <", "a.start <=");
+      fs.writeFileSync(receiptFile, JSON.stringify(changed));
+      assert.equal((await lookup(specific)).answer, null);
+      fs.writeFileSync(receiptFile, original);
+      assert.ok((await lookup(specific)).answer.includes(receiptId));
+      fs.unlinkSync(receiptFile);
       const revoked = await lookup(unscoped);
       assert.equal(revoked.guidance, "");
+      assert.equal((await lookup(specific)).answer, null);
       assert.notEqual(revoked.evidenceKey, learned.evidenceKey);
     });
     return;
@@ -192,6 +241,7 @@ async function fixture(t) {
     const before = await lookup(question);
     const { evidenceKey } = before;
     assert.equal(before.guidance, "");
+    assert.equal((await lookup(touching)).answer, null);
     assert.match(before.weakness.description, /adjoining appointments/);
     const receiptId = await complete(method);
     const save = { question, method, receiptId, evidenceKey };
@@ -202,6 +252,7 @@ async function fixture(t) {
     const wrongId = await complete(wrong);
     assert.equal((await remember({ ...save, method: wrong, receiptId: wrongId })).status, "provisional");
     assert.equal((await lookup(variation)).guidance, "");
+    assert.equal((await lookup(touching)).answer, null);
     assert.equal((await remember(save)).status, "verified");
     assert.equal((await remember(save)).status, "verified");
     const after = await lookup(variation);

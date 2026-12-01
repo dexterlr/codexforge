@@ -106,7 +106,7 @@ export type JarvisChatContextMessageReference = Readonly<{
 
 export type JarvisChatContextMode = "conversation" | "none";
 
-export type JarvisChatBrainMode = "off" | "on";
+export type JarvisChatBrainMode = "off" | "on" | "local-only";
 
 export type JarvisChatBrainDecision = Readonly<{
   route: "memory" | "local" | "teacher";
@@ -124,7 +124,7 @@ export type JarvisChatBrainResultOrigin =
   | "brain-teacher-guided-local";
 
 export type JarvisChatBrainRouting = Readonly<{
-  mode: "on";
+  mode: Exclude<JarvisChatBrainMode, "off">;
   turnKey: string;
   decision: JarvisChatBrainDecision | null;
   resultOrigin: JarvisChatBrainResultOrigin | null;

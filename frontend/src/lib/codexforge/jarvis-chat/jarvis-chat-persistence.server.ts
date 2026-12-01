@@ -277,7 +277,7 @@ function assertBrainRouting(
   if (
     !item ||
     !hasKeys(item, ["mode", "turnKey", "decision", "resultOrigin"]) ||
-    item.mode !== "on" ||
+    (item.mode !== "on" && item.mode !== "local-only") ||
     !hex(item.turnKey, 64) ||
     (item.resultOrigin !== null &&
       item.resultOrigin !== "brain-memory" &&
@@ -320,6 +320,7 @@ function assertBrainRouting(
       (!Number.isSafeInteger(decision.outputTokens) || (decision.outputTokens as number) < 0))
   ) invalidPersistence();
   if (
+    (item.mode === "local-only" && decision.route === "teacher") ||
     (decision.route === "memory" &&
       (decision.answer === null ||
         decision.teacherModel !== null ||
@@ -953,7 +954,8 @@ function assertImmutableTurnCore(previous: JarvisChatTurn, next: JarvisChatTurn)
     previous.brainRouting?.decision === null &&
     next.brainRouting?.decision !== null &&
     next.brainRouting?.decision !== undefined &&
-    previous.brainRouting.turnKey === next.brainRouting.turnKey;
+    previous.brainRouting.turnKey === next.brainRouting.turnKey &&
+    previous.brainRouting.mode === next.brainRouting.mode;
   if (
     previous.turnId !== next.turnId ||
     previous.ordinal !== next.ordinal ||

@@ -82,6 +82,7 @@ test("local-only wording bypasses teacher access on both the first attempt and r
     "Without ChatGPT,", "Use only the local model.", "No external providers.",
     "Don’t go online.", "Keep this on my PC.", "Offline only.", "Do not call ChatGPT.",
     "Use my local AI only.", "Only use\nour local assistant.", "Keep this question on my device.",
+    "Without calling ChatGPT,", "Please do this offline.", "Answer this question entirely offline.",
   ]) {
     for (const recovering of [false, true]) {
       const result = await prepareBrainChatTurn(turn(instruction + " " + task, { recovering }), counted);
@@ -159,11 +160,12 @@ test("a simulated consultation teaches a checked method usable on a different qu
     profiles: [{ profileId, active: true, connected: true, planUsageEnabled: true, reauthorizationRequired: false }] }, process.cwd()),
   { protect: async bytes => bytes, unprotect: async bytes => bytes });
   await policy.updatePolicy({ profileId, enabled: true, dailyLimit: 1 });
+  const reviewId = randomUUID();
   let calls = 0;
   const deps = { lookup: lookupBrainRouteMemory, remember: rememberBrainTeacherMethod, consult: policy.runBrainTeacherConsultation,
     prior: policy.readBrainTeacherConsultation, generate: async (profileId, key, task) => {
       assert.match(task, /nonempty half-open intervals/i);
-      const request = { action: "review", profileId, confirmed: true, requestId: randomUUID(), question: "Teach a method.", evidence: task, model: "simulated-teacher" };
+      const request = { action: "review", profileId, confirmed: true, requestId: reviewId, question: "Teach a method.", evidence: task, model: "simulated-teacher" };
       return runExpertReviewOnce(request, async () => {
         calls++;
         return { ...review, id: request.requestId,
@@ -176,10 +178,16 @@ test("a simulated consultation teaches a checked method usable on a different qu
   assert.equal(taught.inputTokens, 42);
   const reused = await prepareBrainChatTurn({ ...first, turnKey: "different-turn",
     question: "Do half-open booking intervals [7, 12) and [12, 15) overlap?" }, deps);
-  assert.equal(reused.route, "local");
-  assert.match(reused.guidance, /a\.start < b\.end/);
-  assert.match(reused.guidance, /36 endpoint cases/);
+  assert.equal(reused.route, "memory");
+  assert.match(reused.answer, /^No\..*touch/);
+  assert.ok(reused.answer.includes("[" + profileId + "/" + reviewId + "]"));
+  assert.equal(reused.inputTokens, 0);
   assert.equal(reused.outputTokens, 0);
+  const general = await prepareBrainChatTurn(turn("How can we test whether two nonempty half-open booking intervals overlap?",
+    { turnKey: "general-method" }), deps);
+  assert.equal(general.route, "local");
+  assert.equal(general.answer, null);
+  assert.match(general.guidance, /a\.start < b\.end/);
   assert.equal((await policy.getPolicy()).usedToday, 1);
   assert.equal(calls, 1);
 
@@ -205,11 +213,18 @@ test("a simulated consultation teaches a checked method usable on a different qu
   const saved = await send();
   const replayed = await send();
   assert.equal(replayed.conversationId, saved.conversationId);
+  assert.equal(replayed.turns.at(-1).assistantMessage.messageId, saved.turns.at(-1).assistantMessage.messageId);
   const reread = await detail.GET(new Request(url + "/" + saved.conversationId, { headers }),
     { params: Promise.resolve({ conversationId: saved.conversationId }) });
   const latest = (await reread.json()).result.turns.at(-1);
-  assert.equal(latest.brainRouting.decision.route, "local");
-  assert.match(latest.brainRouting.decision.guidance, /36 endpoint cases/);
+  assert.equal(latest.brainRouting.decision.route, "memory");
+  assert.equal(latest.brainRouting.resultOrigin, "brain-memory");
+  assert.equal(latest.runBinding, null);
+  assert.equal(latest.assistantMessage.text, latest.brainRouting.decision.answer);
+  assert.match(latest.assistantMessage.text, /^No\..*touch/);
+  assert.ok(latest.assistantMessage.text.includes("[" + profileId + "/" + reviewId + "]"));
+  assert.equal(latest.brainRouting.decision.inputTokens, 0);
   assert.equal(latest.brainRouting.decision.outputTokens, 0);
+  assert.equal(calls, 1);
   fs.writeFileSync("checked-reopened-turn", "", { flag: "wx" });
 });

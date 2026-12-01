@@ -78,6 +78,7 @@ const DRAFT_STARTERS = [
 const GLOBAL_BUSY_REASON_ID = "jarvis-chat-global-busy-reason";
 const COMPOSER_REASON_ID = "jarvis-chat-composer-disabled-reason";
 const SEND_REASON_ID = "jarvis-chat-send-disabled-reason";
+const LOCAL_CHOICE_HELP_ID = "jarvis-chat-local-choice-help";
 const EXPERT_REVIEW_HELP_ID = "jarvis-chat-expert-review-help";
 const EXECUTE_REASON_ID = "jarvis-chat-execute-disabled-reason";
 const RECOVERY_REASON_ID = "jarvis-chat-recovery-disabled-reason";
@@ -172,8 +173,8 @@ type ChatFocus = Readonly<{
   target: "next-action" | "status" | "rename" | "error";
 }>;
 
-type ChatDraft = Readonly<{ text: string; contextMode: JarvisChatContextMode }>;
-const EMPTY_DRAFT: ChatDraft = { text: "", contextMode: "none" };
+type ChatDraft = Readonly<{ text: string; contextMode: JarvisChatContextMode; keepLocal: boolean }>;
+const EMPTY_DRAFT: ChatDraft = { text: "", contextMode: "none", keepLocal: false };
 
 type CreatorReviewSource = Readonly<{
   conversationId: string;
@@ -409,7 +410,7 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<JarvisChatRuntimeStatus | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<string | null, ChatDraft>>(() => new Map());
-  const { text: draft, contextMode } = drafts.get(selectedId) ?? EMPTY_DRAFT;
+  const { text: draft, contextMode, keepLocal } = drafts.get(selectedId) ?? EMPTY_DRAFT;
   const [initialLoading, setInitialLoading] = useState(true);
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
   const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
@@ -473,7 +474,7 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
   const updateDraft = useCallback((chatId: string | null, changes: Partial<ChatDraft>) => {
     setDrafts((current) => {
       const updated = { ...(current.get(chatId) ?? EMPTY_DRAFT), ...changes };
-      const isEmpty = updated.text === "" && updated.contextMode === "none";
+      const isEmpty = updated.text === "" && updated.contextMode === "none" && !updated.keepLocal;
       if (isEmpty && !current.has(chatId)) return current;
 
       const next = new Map(current);
@@ -993,9 +994,11 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
   else if (conversation?.pendingOperation) composerBlockedReason = "Recover the interrupted action before sending another message.";
   else if (!appendable) composerBlockedReason = "Finish or cancel the current turn before sending another message.";
   const draftIsEmpty = draft.trim().length === 0;
+  const sendWithBrain = keepLocal || brainModeReady;
+  const showLocalChoice = keepLocal || Boolean(brainPolicy?.available && brainPolicy.enabled);
   const sendDisabled = composerBlockedReason !== null || draftIsEmpty || routing.saving;
   const sendReason = routing.saving ? "Wait for the ChatGPT setting to finish saving."
-    : brainModeReady ? "Write a message before sending." : "Write a message to send it for review.";
+    : sendWithBrain ? "Write a message before sending." : "Write a message to send it for review.";
   const expertReviewTooLong = draft.length > REVIEW_QUESTION_LIMIT;
   const expertReviewDisabled = sendDisabled || expertReviewTooLong;
   const exactRunBinding = currentTurn?.runBinding ?? null;
@@ -1378,7 +1381,9 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
   const submitMessage = async (selectedContext: JarvisChatContextMode = contextMode) => {
     const message = draft.trim();
     if (sendDisabled || !message) return;
-    const brainRequest = brainModeReady ? { brainMode: "on" as const } : {};
+    const brainRequest = keepLocal
+      ? { brainMode: "local-only" as const }
+      : brainModeReady ? { brainMode: "on" as const } : {};
     let completed: JarvisChatActionResult | false;
     if (!conversation) {
       const input = { message, ...brainRequest };
@@ -2117,18 +2122,35 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
                 }}
               />
             ) : null}
+            {showLocalChoice && (
+              <div className={styles.localChoice}>
+                <label className={styles.localChoiceLabel}>
+                  <input
+                    type="checkbox"
+                    checked={keepLocal}
+                    disabled={composerBlockedReason !== null}
+                    aria-describedby={composerBlockedReason ? `${LOCAL_CHOICE_HELP_ID} ${COMPOSER_REASON_ID}` : LOCAL_CHOICE_HELP_ID}
+                    onChange={(event) => updateDraft(selectedId, { keepLocal: event.currentTarget.checked })}
+                  />
+                  Keep this message local
+                </label>
+                <p id={LOCAL_CHOICE_HELP_ID} className={styles.fieldHelp}>
+                  Brain skips ChatGPT for this message. Your account setting stays the same.
+                </p>
+              </div>
+            )}
             <div className={styles.composerFooter}>
               <p id="jarvis-chat-composer-help" className={styles.fieldHelp}>
-                {brainModeReady ? "Enter sends. " : "Enter sends for review. "}Shift+Enter adds a line. {draft.length}/{MAX_MESSAGE_CHARACTERS} characters.
+                {sendWithBrain ? "Enter sends. " : "Enter sends for review. "}Shift+Enter adds a line. {draft.length}/{MAX_MESSAGE_CHARACTERS} characters.
                 {draft.length > 0 ? " Draft kept while this Jarvis page stays open." : ""}
               </p>
               <button
                 type="submit"
                 className={styles.primaryButton}
                 disabled={sendDisabled}
-                aria-describedby={sendDisabled ? (composerBlockedReason ? COMPOSER_REASON_ID : SEND_REASON_ID) : undefined}
+                aria-describedby={sendDisabled ? (composerBlockedReason ? COMPOSER_REASON_ID : SEND_REASON_ID) : keepLocal ? LOCAL_CHOICE_HELP_ID : undefined}
               >
-                {brainModeReady ? "Send" : "Send for review"}
+                {sendWithBrain ? "Send" : "Send for review"}
               </button>
               <button
                 type="button"
@@ -2140,7 +2162,7 @@ export function JarvisChatPanel({ draftHandoff = null, workConversationId, onNew
                 Open in expert review
               </button>
             </div>
-            <p className={styles.fieldHelp}>{brainModeReady ? "Local reply model" : "Model for new messages"} · {newTurnModel}</p>
+            <p className={styles.fieldHelp}>{sendWithBrain ? "Local reply model" : "Model for new messages"} · {newTurnModel}</p>
             {!composerBlockedReason && !draftIsEmpty ? (
               <p id={EXPERT_REVIEW_HELP_ID} className={styles.fieldHelp}>
                 {expertReviewTooLong

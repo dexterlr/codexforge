@@ -67,10 +67,11 @@ function consultationBrief(question: string, memory: Recall) {
 // An explicit request to stay on-device takes precedence over the account's opt-in.
 const localInstructions = [
   /\b(?:local[- ]only|offline[- ]only|(?:stay|work|run|remain) offline|keep (?:it |this )?(?:local|private|offline))\b/i,
+  /\b(?:do|answer|process|run|handle) (?:it|this|this (?:request|question|task)) (?:entirely )?offline\b/i,
   /\b(?:only (?:use|ask)|(?:use|ask) (?:only|just)) (?:the |a |my |our )?local (?:model|ai|assistant)\b/i,
   /\b(?:use|ask) (?:the |a |my |our )?local (?:model|ai|assistant) only\b/i,
   /\b(?:keep|process|run) (?:this|it|everything|this (?:request|turn|question)) on (?:this|my|our|the) (?:pc|device|computer|machine)\b/i,
-  /\b(?:no|without(?: using| asking| contacting)?) (?:any |the )?(?:chatgpt|gpt|cloud|outside help|internet|external (?:providers?|models?|services?|help))\b/i,
+  /\b(?:no|without(?: using| asking| calling| consulting| contacting)?) (?:any |the )?(?:chatgpt|gpt|cloud|outside help|internet|external (?:providers?|models?|services?|help))\b/i,
   /\b(?:do not|don't|never) (?:send|share|consult|go online|(?:ask|call|use|contact) (?:any |the )?(?:chatgpt|gpt|cloud|internet|external (?:providers?|models?|services?)))\b/i,
 ];
 

@@ -598,8 +598,9 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
           turnKey: routing.turnKey,
           hasConversationContext: turn.contextMode === "conversation",
           ...(recovering ? { recovering: true } : {}),
-          ...(turn.userMessage.gmailSource ||
-          current.turns.slice(0, -1).some((entry) => entry.userMessage.gmailSource)
+          ...(routing.mode === "local-only" ||
+            turn.userMessage.gmailSource ||
+            current.turns.slice(0, -1).some((entry) => entry.userMessage.gmailSource)
             ? { localOnly: true }
             : {}),
         })
@@ -1349,10 +1350,10 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
         safeFailureMessage: null,
         requestedAt: createdAt,
         updatedAt: createdAt,
-        ...(input.brainMode === "on"
+        ...(input.brainMode === "on" || input.brainMode === "local-only"
           ? {
               brainRouting: {
-                mode: "on" as const,
+                mode: input.brainMode,
                 turnKey: brainTurnKey(conversationId, turnId, ownershipBindingId),
                 decision: null,
                 resultOrigin: null,
@@ -1625,10 +1626,10 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
             safeFailureMessage: null,
             requestedAt: at,
             updatedAt: at,
-            ...(input.brainMode === "on"
+            ...(input.brainMode === "on" || input.brainMode === "local-only"
               ? {
                   brainRouting: {
-                    mode: "on" as const,
+                    mode: input.brainMode,
                     turnKey: brainTurnKey(
                       current.conversationId,
                       turnId,
