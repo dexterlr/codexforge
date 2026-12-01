@@ -89,3 +89,8 @@ agent-state/
 .agent-memory/
 agent-memory/
 artifacts/smoke-runs/
+
+# Local smoke reports and private Studio transcript
+/logs/full-smoke-summary-20260710-112629.txt
+/smoke-logs/codexforge-full-smoke-20260704-failed-scripts.txt
+/docs/reference/ai-animation-studio/transcript.md
