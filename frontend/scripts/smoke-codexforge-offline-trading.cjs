@@ -29,10 +29,10 @@ async function checkFills(page, expected) {
   }
 }
 
-async function withOfflineAccount(run) {
+async function withOfflineAccount(run, browserOptions = {}) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const context = await browser.newContext({ serviceWorkers: "block" });
+    const context = await browser.newContext({ ...browserOptions, serviceWorkers: "block" });
     const simulatorRequests = [];
     const writes = [];
     await context.route("**/*", async (route) => {
@@ -210,6 +210,95 @@ test("a buy gesture begun at an old quote cannot buy at the next sample price", 
     for (const tab of [reviewer, driver]) {
       await checkFills(tab, [["2", "Buy", "3", "£13.20", "£0.25", "-£39.85", "£60.15"]]);
       await checkFigure(tab, "Virtual cash", "£60.15");
+    }
+  });
+});
+
+async function withMobileTrade(run) {
+  await withOfflineAccount(async (context) => {
+    const driver = await context.newPage();
+    const phone = await context.newPage();
+    for (const page of [driver, phone]) {
+      await page.goto(simulator);
+      await checkFigure(page, "Virtual cash", "£100.00");
+    }
+    const input = await context.newCDPSession(phone);
+    async function hold(button) {
+      await button.scrollIntoViewIfNeeded();
+      const box = await button.boundingBox();
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    }
+    async function release() {
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      // Include Chrome's delayed compatibility click before checking for an unwanted fill.
+      await phone.waitForTimeout(500);
+      await phone.evaluate(() => navigator.locks.request("jarvis.offline-trading.ledger.v1", () => {}));
+    }
+    await run({ phone, driver, hold, release });
+  }, { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+}
+
+test("mobile held touch across a price change requires a fresh tap at the new quote", { timeout: 60_000 }, async () => {
+  await withMobileTrade(async ({ phone, driver, hold, release }) => {
+    const buyButton = phone.getByRole("button", { name: "Open virtual position" });
+    await hold(buyButton);
+    await driver.getByRole("button", { name: "Next sample price" }).click();
+    await phone.getByText("Total cost £13.45", { exact: true }).waitFor();
+    await release();
+    assert.equal(await phone.getByRole("table", { name: "Trade history" }).count(), 0, "Releasing the old tap must leave the ledger empty");
+    await checkFigure(phone, "Virtual cash", "£100.00");
+    await buyButton.tap();
+    const bought = ["2", "Buy", "1", "£13.20", "£0.25", "-£13.45", "£86.55"];
+    await checkFills(driver, [bought]);
+
+    // Screen-reader-style default action on the accessible button, without pointer events.
+    await phone.getByRole("button", { name: "Close virtual position" }).evaluate(button => button.click());
+    const sold = ["2", "Sell", "1", "£13.20", "£0.25", "£12.95", "£99.50"];
+    await checkFills(driver, [bought, sold]);
+    await buyButton.press("Space");
+    const repurchase = ["2", "Buy", "1", "£13.20", "£0.25", "-£13.45", "£86.05"];
+    await checkFills(driver, [bought, sold, repurchase]);
+
+    const errors = [];
+    phone.on("pageerror", error => errors.push(error.message));
+    await phone.getByRole("button", { name: "Close virtual position" }).evaluate(button => {
+      const original = Object.getOwnPropertyDescriptor(window, "PointerEvent");
+      try {
+        delete window.PointerEvent;
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+      } finally {
+        Object.defineProperty(window, "PointerEvent", original);
+      }
+    });
+    await checkFills(driver, [bought, sold, repurchase, ["2", "Sell", "1", "£13.20", "£0.25", "£12.95", "£99.00"]]);
+    assert.deepEqual(errors, [], "A compatibility click can activate the control without a PointerEvent global");
+  });
+});
+
+test("mobile held touch cannot act on a position opened or replaced by another tab", { timeout: 60_000 }, async () => {
+  await withMobileTrade(async ({ phone, driver, hold, release }) => {
+    const open = "Open virtual position";
+    const close = "Close virtual position";
+    const action = (page, name) => page.getByRole("button", { name });
+    const first = ["1", "Buy", "1", "£12.50", "£0.25", "-£12.75", "£87.25"];
+    await hold(action(phone, open));
+    await action(driver, open).click();
+    await action(phone, close).waitFor();
+    await release();
+    await checkFills(phone, [first]);
+
+    await hold(action(phone, close));
+    await action(driver, close).click();
+    await action(driver, open).click();
+    const history = [first, ["1", "Sell", "1", "£12.50", "£0.25", "£12.25", "£99.50"],
+      ["1", "Buy", "1", "£12.50", "£0.25", "-£12.75", "£86.75"]];
+    await checkFills(phone, history);
+    await release();
+    for (const tab of [phone, driver]) {
+      await checkFills(tab, history);
+      await checkFigure(tab, "Open position", "1 share");
+      await checkFigure(tab, "Virtual cash", "£86.75");
     }
   });
 });

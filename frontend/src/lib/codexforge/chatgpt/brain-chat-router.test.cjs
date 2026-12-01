@@ -83,6 +83,7 @@ test("local-only wording bypasses teacher access on both the first attempt and r
     "Don’t go online.", "Keep this on my PC.", "Offline only.", "Do not call ChatGPT.",
     "Use my local AI only.", "Only use\nour local assistant.", "Keep this question on my device.",
     "Without calling ChatGPT,", "Please do this offline.", "Answer this question entirely offline.",
+    "Do not use a cloud model.", "Without an external service,",
   ]) {
     for (const recovering of [false, true]) {
       const result = await prepareBrainChatTurn(turn(instruction + " " + task, { recovering }), counted);

@@ -71,8 +71,8 @@ const localInstructions = [
   /\b(?:only (?:use|ask)|(?:use|ask) (?:only|just)) (?:the |a |my |our )?local (?:model|ai|assistant)\b/i,
   /\b(?:use|ask) (?:the |a |my |our )?local (?:model|ai|assistant) only\b/i,
   /\b(?:keep|process|run) (?:this|it|everything|this (?:request|turn|question)) on (?:this|my|our|the) (?:pc|device|computer|machine)\b/i,
-  /\b(?:no|without(?: using| asking| calling| consulting| contacting)?) (?:any |the )?(?:chatgpt|gpt|cloud|outside help|internet|external (?:providers?|models?|services?|help))\b/i,
-  /\b(?:do not|don't|never) (?:send|share|consult|go online|(?:ask|call|use|contact) (?:any |the )?(?:chatgpt|gpt|cloud|internet|external (?:providers?|models?|services?)))\b/i,
+  /\b(?:no|without(?: using| asking| calling| consulting| contacting)?) (?:(?:any|the|an?) )?(?:chatgpt|gpt|cloud|outside help|internet|external (?:providers?|models?|services?|help))\b/i,
+  /\b(?:do not|don't|never) (?:send|share|consult|go online|(?:ask|call|use|contact) (?:(?:any|the|an?) )?(?:chatgpt|gpt|cloud|internet|external (?:providers?|models?|services?)))\b/i,
 ];
 
 function requiresLocalContext(turn: BrainChatTurn) {
