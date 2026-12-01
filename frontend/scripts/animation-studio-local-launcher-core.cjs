@@ -424,13 +424,16 @@ function readConfiguration(filename, options = {}) {
   const record = readJsonFile(configPath, 64 * 1024, "launcher configuration");
   const configSha256 = sha256Buffer(record.bytes);
   const parsed = requireCanonicalRecord(record, "launcher configuration"), version2 = parsed.format === CONFIG_V2_FORMAT;
-  const config = exactKeys(parsed, ["format", "url", "host", "port", "runtime", "scripts", "tools", "workspace", "directories", "control", "limits", ...(version2 ? ["workspaceRoot"] : []), ...(version2 && Object.hasOwn(parsed, "blender") ? ["blender"] : [])], "configuration");
+  const materialAi = version2 && Object.hasOwn(parsed, "materialAi");
+  const imageGeneration = version2 && Object.hasOwn(parsed, "imageGeneration");
+  const videoGeneration = version2 && Object.hasOwn(parsed, "videoGeneration");
+  const config = exactKeys(parsed, ["format", "url", "host", "port", "runtime", "scripts", "tools", "workspace", "directories", "control", "limits", ...(version2 ? ["workspaceRoot"] : []), ...(version2 && Object.hasOwn(parsed, "blender") ? ["blender"] : []), ...(materialAi ? ["materialAi"] : []), ...(imageGeneration ? ["imageGeneration"] : []), ...(videoGeneration ? ["videoGeneration"] : [])], "configuration");
   if (![CONFIG_FORMAT, CONFIG_V2_FORMAT].includes(config.format) || config.host !== "127.0.0.1" || config.port !== 3379 || config.url !== "http://127.0.0.1:3379/animation-studio") {
     fail("INVALID_CONFIGURATION", "The launcher must use the stable loopback-only Studio origin.");
   }
 
   exactKeys(config.runtime, ["root", "nodeModulesTarget", "buildId", "nextVersion", "acceptedBuildProof", version2 ? "artifactProof" : "copyManifest"], "runtime");
-  exactKeys(config.scripts, ["core", "start", "server", "stop", "offline"], "scripts");
+  exactKeys(config.scripts, ["core", "start", "server", "stop", "offline", ...(materialAi ? ["localAi"] : []), ...(imageGeneration ? ["localImage"] : []), ...(videoGeneration ? ["localVideo"] : [])], "scripts");
   exactKeys(config.tools, ["node", "native", "ffmpeg", "ffprobe", "font", "rendererVersion"], "tools");
   exactKeys(config.workspace, ["namespace", "mediaStorage", "projectStateRoot", "driveRoot", "libraryParent", "libraryId", "libraryRoot", "cMarkerPath", "dMarkerPath", "markerSha256", "witnessPath"], "workspace");
   exactKeys(config.directories, ["launcherRoot", "logsRoot", "renderWorkRoot", "tempRoot", "profileRoot", "appDataRoot", "localAppDataRoot", "evidenceRoot"], "directories");
@@ -452,10 +455,47 @@ function readConfiguration(filename, options = {}) {
 
   const scriptPaths = {};
   for (const [name, identity] of Object.entries(config.scripts)) scriptPaths[name] = verifyFile(identity, `scripts.${name}`);
+  if (materialAi) {
+    if (!samePath(scriptPaths.localAi, path.join(launcherRoot, "animation-studio-local-ai.cjs"))) fail("INVALID_CONFIGURATION", "The local planning policy must be pinned beside the launcher.");
+    try { require(scriptPaths.localAi).validateConfiguration(config.materialAi); }
+    catch { fail("INVALID_CONFIGURATION", "The exact local material-proposal configuration is invalid."); }
+    existingDirectory(config.materialAi.requestBudgetRoot, "materialAi.requestBudgetRoot");
+  }
+  if (imageGeneration) {
+    if (!samePath(scriptPaths.localImage, path.join(launcherRoot, "animation-studio-local-image.cjs"))) fail("INVALID_CONFIGURATION", "The bounded local image adapter must be pinned beside the launcher.");
+    // Configuration is an independently hash-bound record. Merely starting
+    // Studio never initializes an image allowance, engine, or generation job.
+    exactKeys(config.imageGeneration, ["path", "sha256"], "imageGeneration");
+    const imageConfigurationPath = resolvedAbsolute(config.imageGeneration.path, "imageGeneration.path");
+    if (!/^C:\\/iu.test(imageConfigurationPath) || imageConfigurationPath === path.parse(imageConfigurationPath).root || !HASH_PATTERN.test(config.imageGeneration.sha256)) fail("INVALID_CONFIGURATION", "The local image configuration requires an exact C: path and SHA-256 identity.");
+    // Stop authenticates the unchanged launcher record, workspace, adapter and
+    // owned process even when optional image configuration/model files vanish.
+    if (options.verifyRuntime !== false) {
+      verifyFile(config.imageGeneration, "imageGeneration");
+      try { require(scriptPaths.localImage).readConfigurationFile(imageConfigurationPath, config.imageGeneration.sha256); }
+      catch { fail("INVALID_CONFIGURATION", "The exact local image configuration is unavailable or changed."); }
+    }
+  }
+  if (videoGeneration) {
+    if (!samePath(scriptPaths.localVideo, path.join(launcherRoot, "animation-studio-local-video.cjs"))) fail("INVALID_CONFIGURATION", "The bounded local video adapter must be pinned beside the launcher.");
+    exactKeys(config.videoGeneration, ["path", "sha256"], "videoGeneration");
+    const filename = resolvedAbsolute(config.videoGeneration.path, "videoGeneration.path");
+    if (!/^C:\\/iu.test(filename) || filename === path.parse(filename).root || !HASH_PATTERN.test(config.videoGeneration.sha256)) fail("INVALID_CONFIGURATION", "The video configuration needs its exact C: identity.");
+    // Stop keeps its existing owner authentication when optional model/config files are unavailable.
+    if (options.verifyRuntime !== false) {
+      verifyFile(config.videoGeneration, "videoGeneration");
+      try { require(scriptPaths.localVideo).readConfigurationFile(filename, config.videoGeneration.sha256); }
+      catch { fail("INVALID_CONFIGURATION", "The exact local video configuration is unavailable or changed."); }
+    }
+  }
   const nodePath = verifyFile(config.tools.node, "tools.node");
   const nativePath = verifyFile(config.tools.native, "tools.native");
   if (!samePath(nativePath, path.join(version2 ? workspaceRoot : runtimeRoot, "build", "Release", "codexforge_creator_filesystem.node"))) fail("INVALID_CONFIGURATION", "The native addon path escaped its pinned workspace/runtime location.");
   const nativeBinding = loadNativeBinding(nativePath);
+  // Bind planning to the original workspace, never this versioned application,
+  // launcher path, selected project or browser tab. Stop must remain usable when
+  // policy storage needs recovery; admission/status still fail closed there.
+  if (materialAi) verifyMaterialAiPolicyBinding(config, workspaceRoot, nativeBinding, { verifyState: options.verifyRuntime !== false });
 
   if (options.verifyRuntime !== false) {
     const nodeModulesPath = path.join(runtimeRoot, "node_modules");
@@ -500,6 +540,38 @@ function readConfiguration(filename, options = {}) {
   return Object.freeze({ configPath, configSha256, config, runtimeRoot, workspaceRoot, launcherRoot, scriptPaths, nodePath, nativePath, nativeBinding, binding });
 }
 
+/** Read-only personal-policy admission. Provisioning is a separate explicit
+ * operation; neither launcher validation nor status may create a fresh budget. */
+function verifyMaterialAiPolicyBinding(config, workspaceRoot, nativeBinding, options = {}) {
+  if (!config.materialAi) return null; // AI-off rollback never erases a policy.
+  const policy = require(config.scripts.localAi.path);
+  const selected = policy.validateConfiguration(config.materialAi);
+  const expectedAnchor = path.join(workspaceRoot, ".codexforge", "studio-local-ai-policy.json");
+  const bound = Object.hasOwn(selected, "policyId");
+  if (bound && !samePath(selected.policyBindingPath, expectedAnchor)) fail("AI_POLICY_BINDING_MISMATCH", "Personal planning must use its stable original-workspace policy binding.");
+  if (options.verifyState === false) return { bound, state: "not-checked-for-stop" };
+  let anchorRoot, ledgerRoot;
+  try {
+    anchorRoot = new nativeBinding.Root(path.dirname(workspaceRoot), [path.basename(workspaceRoot), ".codexforge"], "existing");
+    let anchor;
+    try { anchor = anchorRoot.readFile(["studio-local-ai-policy.json"], 4096); }
+    catch (error) { if (error?.code !== "not_found" || bound) throw error; }
+    if (!bound) {
+      if (anchor) fail("AI_POLICY_BINDING_MISMATCH", "A personal planning policy already exists; an unbound legacy allowance cannot replace it.");
+      return { bound: false, state: "legacy" };
+    }
+    const expected = Buffer.from(`${canonicalJson(policy.policyBindingRecord(selected))}\n`, "utf8");
+    if (!anchor?.equals(expected)) fail("AI_POLICY_BINDING_MISMATCH", "The retained personal planning policy differs; no allowance was reset.");
+    const ledgerParent = path.dirname(selected.requestBudgetRoot);
+    ledgerRoot = new nativeBinding.Root(path.dirname(ledgerParent), [path.basename(ledgerParent), path.basename(selected.requestBudgetRoot)], "existing");
+    if (!ledgerRoot.readFile(["policy.json"], 4096).equals(expected)) fail("AI_POLICY_BINDING_MISMATCH", "The planning ledger does not match its retained policy binding.");
+    return { bound: true, state: "bound", policyId: selected.policyId, maximumRequests: selected.maximumRequests };
+  } catch (error) {
+    if (error instanceof LocalLauncherError) throw error;
+    fail("AI_POLICY_UNAVAILABLE", "The retained personal planning policy is unavailable. It was not initialized or reset.");
+  } finally { try { ledgerRoot?.close(); } finally { anchorRoot?.close(); } }
+}
+
 function safeEnvironment(verified, sessionId) {
   const config = verified.config;
   const env = {
@@ -539,6 +611,20 @@ function safeEnvironment(verified, sessionId) {
     CODEXFORGE_STUDIO_BLENDER_SCRIPT_ROOT: blender.scriptRoot,
   });
   if (blender?.materialEditing) Object.assign(env, { CODEXFORGE_STUDIO_BLENDER_EDIT_ENABLED: "1", CODEXFORGE_STUDIO_BLENDER_EDIT_SHA256: config.blender.scripts.materialEdit.sha256, CODEXFORGE_STUDIO_BLENDER_SEMANTIC_SHA256: config.blender.scripts.semanticSnapshot.sha256 });
+  if (config.materialAi) {
+    require(verified.scriptPaths.localAi).validateConfiguration(config.materialAi);
+    env.CODEXFORGE_STUDIO_MATERIAL_AI_CONFIG = JSON.stringify(config.materialAi);
+  }
+  if (config.imageGeneration) {
+    require(verified.scriptPaths.localImage).readConfigurationFile(config.imageGeneration.path, config.imageGeneration.sha256);
+    env.CODEXFORGE_STUDIO_IMAGE_CONFIG_PATH = config.imageGeneration.path;
+    env.CODEXFORGE_STUDIO_IMAGE_CONFIG_SHA256 = config.imageGeneration.sha256;
+  }
+  if (config.videoGeneration) {
+    require(verified.scriptPaths.localVideo).readConfigurationFile(config.videoGeneration.path, config.videoGeneration.sha256);
+    env.CODEXFORGE_STUDIO_VIDEO_CONFIG_PATH = config.videoGeneration.path;
+    env.CODEXFORGE_STUDIO_VIDEO_CONFIG_SHA256 = config.videoGeneration.sha256;
+  }
   const credentialKeys = Object.keys(env).filter((name) => /(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|GROQ|OPENAI|ANTHROPIC|AZURE|AWS)/iu.test(name));
   if (credentialKeys.length !== 0) fail("CREDENTIAL_ENVIRONMENT", "Credential-like environment keys are forbidden.");
   return Object.freeze(env);
@@ -623,6 +709,7 @@ module.exports = Object.freeze({
   stateMatchesConfiguration,
   verifyBuiltArtifactProof,
   verifyBlenderLaunchConfiguration,
+  verifyMaterialAiPolicyBinding,
   readState,
   safeEnvironment,
   makeSessionId,

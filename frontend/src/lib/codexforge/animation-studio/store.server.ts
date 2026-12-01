@@ -1,5 +1,13 @@
 import "server-only";
-import { randomBytes } from "node:crypto";
+import { makeReferenceAsset, referenceOriginal, writeReferenceFiles } from "./reference-image-storage.server";
+import { referenceAssetId, REFERENCE_ADAPTER } from "./reference-image-contract";
+import type { QualifiedReferenceImage } from "./reference-image-import.server";
+import { readStudioConversation, commitStudioConversation, type StudioChatRecord } from "./studio-chat-persistence.server";
+import { readProductionPlan, commitProductionPlan } from "./production-plan-persistence.server";
+import { readSourceLayoutHistory, commitSourceLayout } from "./source-layout-persistence.server";
+import type { SourceLayoutRevision } from "./source-layout-service.server";
+import type { ProductionPlanRecord } from "./production-plan-contract";
+import { randomBytes, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { CODEXFORGE_PROJECT_ROOT } from "@/lib/codexforge/server-safe-paths";
 import { openCreatorNativeRoot, type CreatorNativeRoot } from "@/lib/codexforge/creator/creator-native-filesystem.server";
@@ -16,10 +24,10 @@ import { buildHiggsfieldRequest, validateHiggsfieldRequest, validateHiggsfieldSt
 import { ESTIMATE_ENDPOINT, LIVE_ESTIMATE_AUTHORIZATION_TTL_MS, liveEstimateAuthorization, type LiveEstimateAuthorization, estimateAuthorizationScope, estimateCheckpoint, estimateOperationDigest, isEstimateJob, readEstimateIntent, type EstimateIntent, type EstimateOutcome } from "./higgsfield-estimate-intent";
 import { assertFootageCollection, FootageValidationError, footageImportMediaType, inspectStudioMp4, isLocalFootageAsset, isQualifiedLocalMediaAsset, localFootageByteLength, localFootageStorageBinding, localMediaTechnicalMetadata, STUDIO_FOOTAGE_ADAPTER, STUDIO_FOOTAGE_LEGACY_BUFFER_MAX_BYTES, STUDIO_FOOTAGE_MAX_BYTES, STUDIO_FOOTAGE_PROJECT_MAX_BYTES, STUDIO_FOOTAGE_PROJECT_MAX_VERSIONS, STUDIO_LOCAL_MEDIA_TECHNICAL_SCHEMA, validateFootageImport } from "./footage-contract";
 import { createStudioFootageLibrary, StudioFootageLibraryError, type StudioFootageLibrary, type StudioFootagePublicationFence } from "./footage-library.server";
-import { openStudioFootageSource, STUDIO_FOOTAGE_CHUNK_BYTES, writeStudioFootageSource } from "./footage-storage.server";
+import { openStudioFootageSource, readStudioFootage, STUDIO_FOOTAGE_CHUNK_BYTES, writeStudioFootageSource } from "./footage-storage.server";
 import type { StagedStudioMediaImport } from "./footage-import.server";
 import { readStudioEditorial, saveStudioEditorial } from "./editorial-store.server";
-import { EditorialV2StoreError, migrateStudioEditorialV2, inspectStudioEditorialV2WorkingCopy, readStudioEditorialV2Composition, editStudioEditorialV2Layer, editStudioEditorialV2CompositionDuration, navigateStudioEditorialV2History, auditStudioEditorialV2History, admitStudioEditorialV2DerivedTake } from "./editorial-v2-store.server";
+import { EditorialV2StoreError, migrateStudioEditorialV2, inspectStudioEditorialV2WorkingCopy, readStudioEditorialV2Composition, editStudioEditorialV2Layer, readStudioEditorialV2LayerReceipt, editStudioEditorialV2CompositionDuration, navigateStudioEditorialV2History, auditStudioEditorialV2History, admitStudioEditorialV2DerivedTake } from "./editorial-v2-store.server";
 import { readStudioRenderConfiguration } from "./editorial-v2-render-config.server";
 import { buildStudioEditorialRenderSpec, STUDIO_RENDER_PRESET_ID, type StudioRenderSource, type StudioRenderSourceDescriptor } from "./editorial-v2-render-contract";
 import { createStudioRenderJob, inspectStudioRenderLedger, studioEditorialV2HeadPath } from "./editorial-v2-render-ledger.server";
@@ -34,6 +42,14 @@ import { retainBlenderEditorialBaseline } from "./blender-source-store.server";
 import { blenderEditCheckpoint, isBlenderEditJob, validateBlenderEditProposal, validateBlenderMaterialVerification, type BlenderEditExecution, type BlenderEditProposal, type BlenderMaterialVerification } from "./blender-edit-contract";
 import { readBlenderEditJob } from "./blender-edit-identity.server";
 import { blenderArchivePath, compactBlenderEvent, resolveBlenderJournalEvent, resolveBlenderJournalResult, writeBlenderJournalRecords, type BlenderJournalRecords } from "./blender-record-journal.server";
+import { buildImageGenerationWorkflow, imageGenerationProposalDigest, validateImageGenerationProposal, type ImageGenerationProposal } from "./image-generation-contract";
+import { STUDIO_IMAGE_ADAPTER, STUDIO_IMAGE_MAX_BYTES, STUDIO_IMAGE_ARTIFACT_MAX_BYTES, isStudioImageAsset, isStudioImageJob, readStudioImageJob, validateStudioImageAsset, imageExecutionCheckpoint, type StudioImageExecution, type StudioImagePhase } from "./image-generation-record.server";
+import { buildVideoGenerationWorkflow, videoGenerationProposalDigest, validateVideoGenerationProposal, type VideoGenerationProposal } from "./video-generation-contract";
+import { STUDIO_VIDEO_DERIVED_ADAPTER, STUDIO_VIDEO_NATIVE_ADAPTER, STUDIO_VIDEO_MAX_BYTES, STUDIO_VIDEO_ARTIFACT_MAX_BYTES, isStudioVideoAsset, isStudioVideoJob, readStudioVideoJob, validateStudioVideoAsset, validateStudioVideoOutputPair, validateStudioVideoArtifact, videoExecutionCheckpoint, type StudioVideoExecution } from "./video-generation-record.server";
+import { assertQualifiedVideoOutput, type QualifiedVideoGenerationOutput } from "./video-generation-media.server";
+import { PHOTOSHOP_SOURCE_ADAPTER, PHOTOSHOP_TEXT_ADAPTER, PHOTOSHOP_PREVIEW_ADAPTER, PHOTOSHOP_LIMITS, photoshopFail, photoshopCheckpoint, isPhotoshopSourceAsset, isPhotoshopPreviewAsset, isPhotoshopEditJob, validatePhotoshopSourceDescriptor, validatePhotoshopTextProposal, validatePhotoshopVerification, validatePhotoshopReview, validatePhotoshopPreExecutionRejection, type PhotoshopPreExecutionRejection, type PhotoshopSourceDescriptor, type PhotoshopTextProposal, type PhotoshopVerification, type PhotoshopInspection, type PhotoshopExecution, type PhotoshopReview } from "./photoshop-contract";
+import { assertPhotoshopInspectionIdentity, assertPhotoshopProposalInspection, assertPhotoshopOnlyTextChanged, validatePhotoshopSourceAsset, validatePhotoshopPreviewAsset, readPhotoshopEditJob, validatePhotoshopOutputPair } from "./photoshop-identity.server";
+import { assertPhotoshopOutputBuffers } from "./photoshop-source-store.server";
 
 export type Definition = Character | Environment | Rig | Prompt | Model;
 export interface StudioSnapshot {
@@ -140,7 +156,7 @@ export function parseStudioJson(text: string): unknown {
   return JSON.parse(text) as unknown;
 }
 export function parseShotManifestJson(text: string): ShotManifest { return validateShotManifest(parseStudioJson(text)); }
-export function parseAssetManifestJson(text: string): Asset { const asset = validateAssetManifest(parseStudioJson(text)); if (isBlenderSourceAsset(asset)) validateBlenderSourceAsset(asset); return asset; }
+export function parseAssetManifestJson(text: string): Asset { const asset = validateAssetManifest(parseStudioJson(text)); if (isBlenderSourceAsset(asset)) validateBlenderSourceAsset(asset); if (isPhotoshopSourceAsset(asset)) validatePhotoshopSourceAsset(asset); if (isPhotoshopPreviewAsset(asset)) validatePhotoshopPreviewAsset(asset); return asset; }
 
 function validateSnapshot(input: unknown, root?: CreatorNativeRoot, pending?: BlenderJournalRecords): StudioSnapshot {
   const object = jsonObject(input);
@@ -153,7 +169,30 @@ function validateSnapshot(input: unknown, root?: CreatorNativeRoot, pending?: Bl
   state.sequences.forEach(validateSequence); state.shots.forEach(validateShotManifest); state.assets.forEach(validateAssetManifest); state.definitions.forEach(validateDefinition);
   assertFootageCollection(state.assets);
   state.assets.filter(isBlenderSourceAsset).forEach(validateBlenderSourceAsset);
+  state.assets.filter(isPhotoshopSourceAsset).forEach(validatePhotoshopSourceAsset);
+  state.assets.filter(isPhotoshopPreviewAsset).forEach(validatePhotoshopPreviewAsset);
   state.jobs.forEach(validateJob); state.approvals.forEach(validateApproval); state.qcResults.forEach(validateQCResult); state.costs.forEach(validateCostRecord);
+  state.assets.filter(isStudioImageAsset).forEach(validateStudioImageAsset);
+  state.assets.filter(isStudioVideoAsset).forEach(asset => {
+    validateStudioVideoAsset(asset);
+    if (!state.jobs.some(job => job.jobId === asset.provenance.jobId && isStudioVideoJob(job))) fail("VIDEO_OUTPUT_BINDING", "The video has no canonical owned generation job.");
+  });
+  state.jobs.filter(isStudioVideoJob).forEach(job => {
+    const execution = readStudioVideoJob(job);
+    if (!state.definitions.some(item => "promptId" in item && item.promptId === `prompt_video_${execution.proposalId.slice(0, 24)}` && digest(item.references) === digest(job.inputs))) fail("VIDEO_PROMPT_BINDING", "The canonical video prompt/source references are unavailable.");
+    validateStudioVideoOutputPair(job, state.assets);
+    if (root) {
+      const bytes = root.readFile([...resolveStudioPath(state.project.projectId, "generation").split("/"), "sources", execution.artifactHash + ".json"], STUDIO_VIDEO_ARTIFACT_MAX_BYTES), artifact = parseStudioJson(bytes.toString("utf8"));
+      if (canonical(artifact) !== bytes.toString("utf8")) fail("VIDEO_ARTIFACT_INVALID", "The retained video source is not canonical.");
+      const proposal = validateStudioVideoArtifact(job, state.assets, artifact);
+      if (!state.definitions.some(item => "promptId" in item && item.promptId === `prompt_video_${execution.proposalId.slice(0, 24)}` && item.text === proposal.prompt && item.negativePrompt === (proposal.negativePrompt || null))) fail("VIDEO_PROMPT_BINDING", "The retained prompt differs from the exact video plan.");
+    }
+  });
+  state.jobs.filter(isStudioImageJob).forEach(job => {
+    const execution = readStudioImageJob(job);
+    if(!state.definitions.some(item=>"promptId" in item&&item.promptId===`prompt_image_${execution.proposalId.slice(0,24)}`&&digest(item.references)===digest(job.inputs)))fail("IMAGE_PROMPT_BINDING","The canonical image prompt/source references are unavailable.");
+    if (execution.phase === "COMPLETED" && !state.assets.some(asset => isStudioImageAsset(asset) && asset.assetId === job.outputs[0]?.assetId && asset.version === job.outputs[0]?.version && asset.provenance.jobId === job.jobId && asset.provenance.adapterMetadata?.settings.proposalDigest === execution.proposalDigest && asset.provenance.adapterMetadata.settings.artifactHash === execution.artifactHash && asset.provenance.adapterMetadata.providerJobId === execution.promptId)) fail("IMAGE_OUTPUT_BINDING", "The saved generated image does not match its approved operation.");
+  });
   state.jobs.filter(isBlenderJob).forEach(job => {
     const execution = readBlenderJob(job), source = state.assets.find(asset => assetKey(asset) === assetKey(execution.spec.source));
     if (!source || !isBlenderSourceAsset(source) || source.contentHash !== execution.spec.descriptorHash) fail("CORRUPT_STORE", "Native Blender job source binding differs.");
@@ -164,6 +203,18 @@ function validateSnapshot(input: unknown, root?: CreatorNativeRoot, pending?: Bl
     if (!source || !isBlenderSourceAsset(source) || source.contentHash !== execution.proposal.descriptorHash) fail("CORRUPT_STORE", "Native edit source binding differs.");
     if (execution.phase === "COMPLETED" && !state.assets.some(asset => execution.source && assetKey(asset) === assetKey(execution.source) && isBlenderSourceAsset(asset) && asset.lineage.length === 1 && assetKey(asset.lineage[0]) === assetKey(execution.proposal.source))) fail("CORRUPT_STORE", "Native edit version binding differs.");
   });
+  state.jobs.filter(isPhotoshopEditJob).forEach(job => {
+    const e = readPhotoshopEditJob(job), source = state.assets.find(a => assetKey(a) === assetKey(e.proposal.source));
+    if (!source || !isPhotoshopSourceAsset(source) || source.contentHash !== e.proposal.descriptorHash || source.provenance.adapterMetadata!.settings.psdSha256 !== e.proposal.psdSha256) photoshopFail("PHOTOSHOP_JOB_BINDING");
+    if (e.phase === "COMPLETED") validatePhotoshopOutputPair(job, state.assets);
+    if (e.phase === "REJECTED") {
+      const receipt = state.receipts.find(r => r.keyHash === e.rejection!.requestKeySha256);
+      if (!receipt || receipt.result.status !== "APPLIED" || receipt.result.code !== "PHOTOSHOP_PRE_EXECUTION_REJECTED" || receipt.result.revision <= e.preparedRevision || receipt.result.revision > state.project.revision) return photoshopFail("PHOTOSHOP_REJECTION_RECEIPT_MISMATCH");
+      const result = root ? resolveBlenderJournalResult(root, state.project.projectId, receipt.result, pending) : receipt.result;
+      if (digest(result.value) !== digest(job)) photoshopFail("PHOTOSHOP_REJECTION_RECEIPT_MISMATCH");
+    }
+  });
+  for (const asset of state.assets.filter(a => isPhotoshopPreviewAsset(a) || isPhotoshopSourceAsset(a) && a.version > 1)) if (!state.jobs.some(j => isPhotoshopEditJob(j) && j.state === "SUCCEEDED" && j.jobId === asset.provenance.jobId && j.outputs.some(r => assetKey(r) === assetKey(asset)))) photoshopFail("PHOTOSHOP_OUTPUT_BINDING");
   const ids = new Set<string>();
   for (const entry of [...state.sequences, ...state.shots, ...state.assets, ...state.jobs, ...state.approvals, ...state.qcResults, ...state.costs]) {
     if (entry.projectId !== state.project.projectId) fail("CORRUPT_STORE", "Cross-project persisted reference.");
@@ -258,7 +309,7 @@ function appendOutcome(state: StudioSnapshot, keyHash: string, requestDigest: st
   const result: StudioResult = { status: outcome.blocked ? "BLOCKED" : "APPLIED", code: outcome.code, revision: state.project.revision, value: outcome.value ?? null };
   const body = { schemaVersion: 1 as const, eventId: `event_${digest({ projectId: state.project.projectId, keyHash }).slice(0, 24)}` as StudioId<"event">, projectId: state.project.projectId, sequence: state.project.revision, type: outcome.type, timestamp: now, actor, subjectId: outcome.subjectId, details: { request, result: json(result), ...(outcome.details ?? {}) }, previousHash: state.events.at(-1)?.eventHash ?? null };
   const event = { ...body, eventHash: digest(body) };
-  if (outcome.details?.blenderOperation === true) {
+  if (outcome.details?.blenderOperation === true || outcome.details?.photoshopOperation === true) {
     const compact = compactBlenderEvent(event); records.set(event.eventHash, compact.record);
     state.events.push(compact.event); state.receipts.push({ keyHash, requestDigest, result: compact.event.details.result as unknown as StudioResult });
   } else { state.events.push(event); state.receipts.push({ keyHash, requestDigest, result }); }
@@ -283,6 +334,33 @@ export class StudioRepository {
   private readonly footage: StudioFootageLibrary;
   constructor(private readonly root: CreatorNativeRoot, footage?: StudioFootageLibrary, private readonly renderCacheScopeDigest: string | null = null, private readonly blenderRecovery: BlenderRecoveryAuthorization | null = null) {
     this.footage = footage ?? createStudioFootageLibrary({ workspaceRoot: root, workspaceScope: { workspace: "development" }, importDestination: "workspace" });
+  }
+  readConversation(projectId: StudioId<"project">, shotId: StudioId<"shot">): StudioChatRecord {
+    const state = this.readSnapshot(projectId);
+    if (!state.shots.some(shot => shot.shotId === shotId)) return fail("MISSING_SHOT", "Select a saved project shot before opening its conversation.");
+    return readStudioConversation(this.root, projectId, shotId);
+  }
+  commitConversation(expected: StudioChatRecord, next: StudioChatRecord): StudioChatRecord {
+    this.readConversation(expected.projectId, expected.shotId);
+    return commitStudioConversation(this.root, expected, next);
+  }
+  readProductionPlan(projectId: StudioId<"project">): ProductionPlanRecord {
+    this.readSnapshot(projectId);
+    return readProductionPlan(this.root, projectId);
+  }
+  commitProductionPlan(expected: ProductionPlanRecord, next: ProductionPlanRecord, projectDigest: string): ProductionPlanRecord {
+    const state = this.readSnapshot(expected.projectId), bytes = this.readBytes(expected.projectId);
+    if (state.recordDigest !== projectDigest || !bytes?.equals(Buffer.from(canonical(state)))) return fail("REVISION_CONFLICT", "The project changed while its planning document was being reviewed.");
+    return commitProductionPlan(this.root, expected, next, { path: this.path(expected.projectId), bytes });
+  }
+  readSourceLayoutHistory(projectId: StudioId<"project">): SourceLayoutRevision[] {
+    this.readSnapshot(projectId);
+    return readSourceLayoutHistory(this.root, projectId);
+  }
+  commitSourceLayout(planning: ProductionPlanRecord, expected: SourceLayoutRevision[], next: SourceLayoutRevision): void {
+    const state = this.readSnapshot(planning.projectId), bytes = this.readBytes(planning.projectId);
+    if (!bytes?.equals(Buffer.from(canonical(state)))) return fail("REVISION_CONFLICT", "The project changed before layout publication.");
+    commitSourceLayout(this.root, planning, expected, next, { path: this.path(planning.projectId), bytes });
   }
   close(): void {
     let failure: unknown, failed = false;
@@ -373,13 +451,14 @@ export class StudioRepository {
     return state;
   }
   private assetContent(asset: Asset): Buffer {
-    const bytes = isLocalFootageAsset(asset) ? this.footage.read(asset.sourcePath, asset.contentHash, localFootageByteLength(asset), localFootageStorageBinding(asset)) : this.root.readFile(asset.sourcePath.split("/"), MAX_RECORD_BYTES);
+    const bytes = isLocalFootageAsset(asset) ? this.footage.read(asset.sourcePath, asset.contentHash, localFootageByteLength(asset), localFootageStorageBinding(asset)) : isStudioImageAsset(asset) || isStudioVideoAsset(asset) || isPhotoshopPreviewAsset(asset) ? readStudioFootage(this.root,asset.sourcePath,asset.contentHash,Number(asset.provenance.adapterMetadata!.settings.byteLength)) : this.root.readFile(asset.sourcePath.split("/"),MAX_RECORD_BYTES);
     if (sha(bytes) !== asset.contentHash) fail("CORRUPT_ASSET", "Immutable asset bytes failed verification.");
     return bytes;
   }
   private openAssetReader(asset: Asset): StudioAssetReader {
     if (isLocalFootageAsset(asset)) return this.footage.open(asset.sourcePath, asset.contentHash, localFootageByteLength(asset), localFootageStorageBinding(asset));
-    const bytes = this.root.readFile(asset.sourcePath.split("/"), MAX_RECORD_BYTES);
+    if(isStudioImageAsset(asset) || isStudioVideoAsset(asset) || isPhotoshopPreviewAsset(asset))return openStudioFootageSource(this.root,asset.sourcePath,asset.contentHash,Number(asset.provenance.adapterMetadata!.settings.byteLength));
+    const bytes = this.root.readFile(asset.sourcePath.split("/"),MAX_RECORD_BYTES);
     if (bytes.length < 1 || sha(bytes) !== asset.contentHash) fail("CORRUPT_ASSET", "Immutable asset bytes failed verification.");
     return this.memoryAssetReader(bytes, asset.contentHash);
   }
@@ -396,6 +475,11 @@ export class StudioRepository {
     });
   }
   private verifyAsset(asset: Asset): void {
+    if (isStudioVideoAsset(asset)) {
+      const reader = openStudioFootageSource(this.root, asset.sourcePath, asset.contentHash, Number(asset.provenance.adapterMetadata!.settings.byteLength));
+      try { reader.verify(); } finally { reader.close(); }
+      return;
+    }
     if (!isLocalFootageAsset(asset) || localFootageByteLength(asset) <= STUDIO_FOOTAGE_LEGACY_BUFFER_MAX_BYTES) { this.assetContent(asset); return; }
     const reader = this.footage.open(asset.sourcePath, asset.contentHash, localFootageByteLength(asset), localFootageStorageBinding(asset));
     try { reader.verify(); } finally { reader.close(); }
@@ -452,7 +536,7 @@ export class StudioRepository {
     const snapshot = this.readSnapshot(projectId);
     const mediaAvailability = snapshot.assets.map((asset): StudioMediaAvailability => {
       try {
-        if (isLocalFootageAsset(asset) && localFootageByteLength(asset) > STUDIO_FOOTAGE_LEGACY_BUFFER_MAX_BYTES) {
+        if (isStudioVideoAsset(asset) || isLocalFootageAsset(asset) && localFootageByteLength(asset) > STUDIO_FOOTAGE_LEGACY_BUFFER_MAX_BYTES) {
           const reader = this.openAssetReader(asset); reader.close();
           return { assetId: asset.assetId, version: asset.version, status: "ONLINE", reason: "VERIFIED_INDEX" };
         }
@@ -488,6 +572,10 @@ export class StudioRepository {
   editEditorialV2Layer(input: unknown, key: string, actor: string) {
     const value = jsonObject(input), snapshot = this.readSnapshot(value.projectId as StudioId<"project">);
     return editStudioEditorialV2Layer(this.root, snapshot, value, key, actor);
+  }
+  readEditorialV2LayerReceipt(input: unknown, key: string, actor: string) {
+    const value = jsonObject(input), snapshot = this.readSnapshot(value.projectId as StudioId<"project">);
+    return readStudioEditorialV2LayerReceipt(this.root, snapshot, value, key, actor);
   }
   admitEditorialV2DerivedTake(input: unknown, key: string, actor: string) {
     const value = jsonObject(input), snapshot = this.readSnapshot(value.projectId as StudioId<"project">);
@@ -674,6 +762,8 @@ export class StudioRepository {
       throw error;
     }
     const bytes = Buffer.from(canonical(state), "utf8"); if (bytes.length > MAX_RECORD_BYTES) fail("PROJECT_FULL", "Project exceeds the 1 MiB atomic aggregate bound.");
+    if(state.jobs.some(job=>isStudioImageJob(job)&&!["COMPLETED","FAILED","CANCELLED"].includes(readStudioImageJob(job).phase))){const capacity=measureStudioRecordCapacity(state);if(capacity.bytes+32768>MAX_RECORD_BYTES||capacity.textCharacters+16384>STUDIO_VALIDATION_LIMITS.maxTotalStringLength||capacity.nodes+2048>STUDIO_VALIDATION_LIMITS.maxNodes)fail("IMAGE_RECORD_CAPACITY","The project cannot reserve a bounded image terminal result. Existing evidence is retained.");}
+    if (state.jobs.some(job => isStudioVideoJob(job) && !["COMPLETED", "FAILED", "CANCELLED"].includes(readStudioVideoJob(job).phase))) { const capacity = measureStudioRecordCapacity(state); if (capacity.bytes + 65536 > MAX_RECORD_BYTES || capacity.textCharacters + 32768 > STUDIO_VALIDATION_LIMITS.maxTotalStringLength || capacity.nodes + 4096 > STUDIO_VALIDATION_LIMITS.maxNodes) fail("VIDEO_RECORD_CAPACITY", "The project cannot reserve both native and qualified video terminal records. Existing evidence is retained."); }
     this.assertBlenderTerminalCapacity(state, records);
     // All prospective manifest, audit, receipt and capacity validation precedes media publication.
     // A subsequent CAS/I/O failure can still leave immutable orphans for exact replay.
@@ -800,6 +890,10 @@ export class StudioRepository {
     });
   }
   registerAsset(input: Asset, bytes: Uint8Array, key: string, actor: string, now: string): StudioResult {
+    if (input.provenance?.adapterMetadata?.adapterId === REFERENCE_ADAPTER) return fail("REFERENCE_IMPORT_REQUIRED", "Use the bounded PNG import to preserve the original.");
+    if (isPhotoshopSourceAsset(input) || isPhotoshopPreviewAsset(input)) return photoshopFail("MANAGED_PHOTOSHOP_ONLY");
+    if (isStudioVideoAsset(input)) return fail("MANAGED_VIDEO_ONLY", "Generated video versions require the reviewed local-video publication boundary.");
+    if (isStudioImageAsset(input)) return fail("MANAGED_IMAGE_ONLY", "Generated images require the reviewed local-image publication boundary.");
     if ([BLENDER_SOURCE_ADAPTER, BLENDER_RENDER_ADAPTER].includes(input.provenance?.adapterMetadata?.adapterId ?? "")) return fail("MANAGED_BLENDER_ONLY", "Native descriptors and derived media require their dedicated publication boundaries.");
     if (isLocalFootageAsset(validateAssetManifest(input))) return fail("MANAGED_FOOTAGE_ONLY", "Local footage must use the bounded import command.");
     const asset = validateAssetManifest(input); const data = Buffer.from(bytes); if (data.length < 1 || data.length > MAX_RECORD_BYTES || sha(data) !== asset.contentHash || asset.sourcePath !== resolveAssetPath(asset.projectId, asset, asset.assetType, asset.contentHash)) return fail("INVALID_ASSET_CONTENT", "Asset hash/path/bytes do not match the canonical immutable version.");
@@ -1262,6 +1356,80 @@ export class StudioRepository {
       return { type: clean.phase === "SUCCEEDED" ? "JOB_COMPLETED" : "JOB_FAILED", subjectId: jobId, code: `${intent.executionMode}_${clean.phase === "SUCCEEDED" ? "ESTIMATE_SUCCEEDED" : clean.failure!.code}`, value: json(job) };
     });
   }
+  readPhotoshopSource(projectId: StudioId<"project">, ref: AssetRef): PhotoshopSourceDescriptor {
+    const asset = this.readSnapshot(projectId).assets.find(a => assetKey(a) === assetKey(ref)); if (!asset || !isPhotoshopSourceAsset(asset)) return photoshopFail("PHOTOSHOP_SOURCE_NOT_FOUND");
+    validatePhotoshopSourceAsset(asset); const d = validatePhotoshopSourceDescriptor(parseStudioJson(this.assetContent(asset).toString("utf8"))); assertPhotoshopInspectionIdentity(d.inspection);
+    if (d.source.sha256 !== asset.provenance.adapterMetadata!.settings.psdSha256 || d.catalogueId !== asset.provenance.adapterMetadata!.settings.catalogueId) photoshopFail("PHOTOSHOP_SOURCE_BINDING"); return d;
+  }
+  registerPhotoshopSource(input: { projectId: StudioId<"project">; shotId: StudioId<"shot">; expectedProjectRevision: number; requestedAt: string; descriptor: PhotoshopSourceDescriptor }, key: string, actor: string): StudioResult {
+    assertStudioCompatibilityImportAllowed(); const d = validatePhotoshopSourceDescriptor(input.descriptor); assertPhotoshopInspectionIdentity(d.inspection); if (d.format !== "studio-photoshop-source-v1") photoshopFail("PHOTOSHOP_MANAGED_REVISION_ONLY"); const bytes = Buffer.from(canonical(d)), contentHash = sha(bytes);
+    return this.apply(input.projectId, key, jsonObject({ type: "REGISTER_PHOTOSHOP_SOURCE", input: { ...input, descriptor: d } }), actor, input.requestedAt, state => {
+      if (state.project.revision !== input.expectedProjectRevision || !state.shots.some(s => s.shotId === input.shotId)) photoshopFail("PHOTOSHOP_CONFLICT");
+      const assetId = `asset_photoshop_${digest({ projectId: input.projectId, shotId: input.shotId, catalogueId: d.catalogueId }).slice(0,24)}` as StudioId<"asset">, old = state.assets.find(a => a.assetId === assetId);
+      if (old) { if (old.contentHash !== contentHash) photoshopFail("PHOTOSHOP_SOURCE_CHANGED"); return { type: "ASSET_REGISTERED", subjectId: assetId, code: "PHOTOSHOP_SOURCE_REUSED", value: json({ source: { assetId, version: old.version }, descriptorHash: contentHash }), details: { photoshopOperation: true } }; }
+      const source = { assetId, version: 1 }, asset = validateAssetManifest({ schemaVersion: 1, ...source, projectId: input.projectId, sourcePath: resolveAssetPath(input.projectId, source, "DOCUMENT", contentHash), contentHash, assetType: "DOCUMENT", approvalState: "DRAFT", dependencies: [], rights: { status: "UNKNOWN", license: null, evidence: "Operator-designated local PSD. No ownership or commercial clearance inferred." }, createdAt: input.requestedAt, supersededBy: null, lineage: [], provenance: { adapterMetadata: { adapterId: PHOTOSHOP_SOURCE_ADAPTER, provider: null, model: null, providerJobId: null, externalGenerationId: null, settings: { format: d.format, catalogueId: d.catalogueId, shotId: input.shotId, descriptorHash: contentHash, psdSha256: d.source.sha256 } }, promptId: null, negativePrompt: null, referenceAssets: [], timestamp: input.requestedAt, cost: { currency: state.project.currency, minorUnits: 0 }, contentHash, parentAssets: [], jobId: null, approvalState: "DRAFT", rejectionReason: null } });
+      validatePhotoshopSourceAsset(asset); retainBlenderEditorialBaseline(this.root, state); state.assets.push(asset);
+      return { type: "ASSET_REGISTERED", subjectId: assetId, code: "PHOTOSHOP_SOURCE_REGISTERED", value: json({ source, descriptorHash: contentHash }), details: { photoshopOperation: true }, beforePublish: () => this.writePhotoshopDescriptor(asset, bytes) };
+    }, null, PROVIDER_CLAIM_PATH, false);
+  }
+  private writePhotoshopDescriptor(asset: Asset, bytes: Buffer): void { try { this.root.writeAtomicExclusive(asset.sourcePath.split("/"), `photoshop-${randomBytes(12).toString("hex")}.tmp`, bytes); } catch (e) { if ((e as { code?: string }).code !== "already_exists" || !this.root.readFile(asset.sourcePath.split("/"), MAX_RECORD_BYTES).equals(bytes)) throw e; } }
+  readPhotoshopNativeVersion(projectId: StudioId<"project">, ref: AssetRef): Buffer {
+    const d = this.readPhotoshopSource(projectId, ref), r = d.revision; if (!r || r.nativeStorage.indexPath !== `${resolveStudioPath(projectId, "generation")}/native-photoshop/${d.source.sha256}.psd.json`) return photoshopFail("PHOTOSHOP_NATIVE_PATH_INVALID");
+    const state = this.readSnapshot(projectId), job = state.jobs.find(j => j.jobId === r.jobId); if (!job || !isPhotoshopEditJob(job)) return photoshopFail("PHOTOSHOP_JOB_BINDING"); validatePhotoshopOutputPair(job, state.assets); const e = readPhotoshopEditJob(job);
+    if (!e.source || assetKey(e.source) !== assetKey(ref) || e.proposalDigest !== r.proposalDigest || digest(e.verification) !== digest(r.verification) || assetKey(e.proposal.source) !== assetKey(r.parent)) photoshopFail("PHOTOSHOP_JOB_BINDING");
+    const reader = openStudioFootageSource(this.root, r.nativeStorage.indexPath, d.source.sha256, d.source.byteLength); try { const bytes = Buffer.allocUnsafe(d.source.byteLength); for (let offset = 0; offset < bytes.length; offset += STUDIO_FOOTAGE_CHUNK_BYTES) reader.read(offset, Math.min(STUDIO_FOOTAGE_CHUNK_BYTES, bytes.length - offset)).copy(bytes, offset); if (sha(bytes) !== d.source.sha256) photoshopFail("PHOTOSHOP_NATIVE_CHANGED"); return bytes; } finally { reader.close(); }
+  }
+  openPhotoshopPreview(projectId: StudioId<"project">, ref: AssetRef): StudioAssetReader { const state = this.readSnapshot(projectId), asset = state.assets.find(a => assetKey(a) === assetKey(ref)); if (!asset || !isPhotoshopPreviewAsset(asset)) return photoshopFail("PHOTOSHOP_PREVIEW_NOT_FOUND"); const job = state.jobs.find(j => j.jobId === asset.provenance.jobId); if (!job) return photoshopFail("PHOTOSHOP_JOB_BINDING"); validatePhotoshopOutputPair(job, state.assets); return this.openAssetReader(asset); }
+  preparePhotoshopEdit(input: { projectId: StudioId<"project">; shotId: StudioId<"shot">; expectedProjectRevision: number; requestedAt: string; proposal: PhotoshopTextProposal }, key: string, actor: string): StudioResult {
+    const p = validatePhotoshopTextProposal(input.proposal);
+    return this.apply(input.projectId, key, jsonObject({ type: "PREPARE_PHOTOSHOP_EDIT", input: { ...input, proposal: p } }), actor, input.requestedAt, state => {
+      const source = state.assets.filter(a => a.assetId === p.source.assetId).at(-1);
+      if (state.project.revision !== input.expectedProjectRevision || p.projectId !== input.projectId || p.shotId !== input.shotId || !source || source.version !== p.source.version || source.contentHash !== p.descriptorHash || source.provenance.adapterMetadata?.settings.shotId !== input.shotId) photoshopFail("PHOTOSHOP_SOURCE_STALE"); assertPhotoshopProposalInspection(p, this.readPhotoshopSource(input.projectId, p.source).inspection);
+      if (state.jobs.filter(j => isBlenderJob(j) || isBlenderEditJob(j) || isPhotoshopEditJob(j)).length >= PHOTOSHOP_LIMITS.jobs || state.jobs.some(j => (isBlenderJob(j) || isBlenderEditJob(j) || isPhotoshopEditJob(j)) && j.state === "RUNNING")) photoshopFail("PHOTOSHOP_CAPACITY");
+      const e: PhotoshopExecution = { format: "studio-photoshop-text-execution-v1", proposal: p, proposalDigest: digest(p), preparedRevision: state.project.revision + 1, phase: "PREPARED", process: null, verification: null, source: null, preview: null, review: null };
+      const job = validateJob({ schemaVersion: 1, jobId: `job_photoshop_edit_${digest({ projectId: input.projectId, key }).slice(0,24)}`, type: "EDIT", projectId: input.projectId, shotId: input.shotId, dependencies: [], state: "QUEUED", attempt: 0, maxAttempts: 1, createdAt: input.requestedAt, startedAt: null, finishedAt: null, adapterMetadata: null, inputs: [p.source], outputs: [], error: null, checkpoint: photoshopCheckpoint(e), costEstimate: { currency: state.project.currency, minorUnits: 0 }, actualCost: { currency: state.project.currency, minorUnits: 0 }, externalActions: [], requiredGates: [], approvalSubjectHash: e.proposalDigest, dispatch: null });
+      if (state.jobs.some(j => j.jobId === job.jobId)) photoshopFail("PHOTOSHOP_CONFLICT"); readPhotoshopEditJob(job); retainBlenderEditorialBaseline(this.root, state); state.jobs.push(job); return { type: "JOB_CREATED", subjectId: job.jobId, code: "PHOTOSHOP_EDIT_PREPARED", value: json(job), details: { photoshopOperation: true, approvalGranted: false } };
+    }, null, PROVIDER_CLAIM_PATH, false);
+  }
+  rejectPhotoshopEditBeforeExecution(input: { projectId: StudioId<"project">; shotId: StudioId<"shot">; jobId: StudioId<"job">; proposalDigest: string; expectedProjectRevision: number; requestedAt: string; code: PhotoshopPreExecutionRejection["code"] }, key: string, actor: string, at: string): StudioResult {
+    const rejection = validatePhotoshopPreExecutionRejection({ format: "studio-photoshop-pre-execution-rejection-v1", code: input.code, requestKeySha256: sha(key), requestDigest: digest({ action: "apply", projectId: input.projectId, shotId: input.shotId, jobId: input.jobId, proposalDigest: input.proposalDigest, requestedAt: input.requestedAt, approved: true }), at });
+    checkTime(input.requestedAt);
+    return this.apply(input.projectId, key, jsonObject({ type: "REJECT_PHOTOSHOP_EDIT_BEFORE_EXECUTION", input }), actor, at, state => {
+      const job = state.jobs.find(j => j.jobId === input.jobId); if (!job || !isPhotoshopEditJob(job) || job.shotId !== input.shotId || !state.shots.some(s => s.shotId === input.shotId)) return photoshopFail("PHOTOSHOP_JOB_BINDING");
+      const e = readPhotoshopEditJob(job);
+      if (state.project.revision !== input.expectedProjectRevision || e.proposalDigest !== input.proposalDigest || e.phase !== "PREPARED" || job.attempt !== 0 || job.dispatch !== null || e.process !== null || job.startedAt !== null || job.finishedAt !== null || job.outputs.length || state.jobs.some(j => ["RUNNING", "WAITING_EXTERNAL"].includes(j.state))) return photoshopFail("PHOTOSHOP_REJECTION_CONFLICT");
+      retainBlenderEditorialBaseline(this.root, state);
+      e.phase = "REJECTED"; e.rejection = rejection; job.state = "CANCELLED"; job.finishedAt = at;
+      job.error = { code: rejection.code, message: "Rejected before native execution. Inspect a current source and prepare a new proposal; this saved proposal cannot execute.", retryable: false };
+      job.checkpoint = photoshopCheckpoint(e); readPhotoshopEditJob(job);
+      return { type: "JOB_CANCELLED", subjectId: job.jobId, code: "PHOTOSHOP_PRE_EXECUTION_REJECTED", value: json(job), details: { photoshopOperation: true, nativeStarted: false, approvalGranted: false, rejectionCode: rejection.code } };
+    }, null, PROVIDER_CLAIM_PATH, false);
+  }
+  acquirePhotoshopEdit(projectId: StudioId<"project">, jobId: StudioId<"job">, proposalDigest: string, key: string, actor: string, at: string) {
+    let acquired = false; const result = this.apply(projectId, key, jsonObject({ type: "ACQUIRE_PHOTOSHOP_EDIT", jobId, proposalDigest }), actor, at, state => {
+      const job = state.jobs.find(j => j.jobId === jobId); if (!job || !isPhotoshopEditJob(job)) return photoshopFail("PHOTOSHOP_JOB_BINDING"); const e = readPhotoshopEditJob(job), latest = state.assets.filter(a => a.assetId === e.proposal.source.assetId).at(-1);
+      if (e.proposalDigest !== proposalDigest || e.phase !== "PREPARED" || job.dispatch || state.project.revision !== e.preparedRevision || latest?.version !== e.proposal.source.version || latest.contentHash !== e.proposal.descriptorHash || state.jobs.some(j => j.jobId !== jobId && (isBlenderJob(j) || isBlenderEditJob(j) || isPhotoshopEditJob(j)) && j.state === "RUNNING")) photoshopFail("PHOTOSHOP_SOURCE_STALE");
+      retainBlenderEditorialBaseline(this.root, state); const token = randomBytes(24).toString("hex"); job.state = "RUNNING"; job.attempt = 1; job.startedAt = at; job.dispatch = { token, state: "INTENT_RECORDED", recordedAt: at }; e.phase = "RUNNING"; job.checkpoint = photoshopCheckpoint(e); const target = [...resolveStudioPath(projectId, "generation").split("/"), "photoshop-jobs", jobId, "claim.json"], bytes = Buffer.from(canonical({ projectId, jobId, token, proposalDigest }));
+      return { type: "JOB_STARTED", subjectId: jobId, code: "PHOTOSHOP_EXPLICIT_TEXT_APPROVAL", value: json(job), details: { photoshopOperation: true, explicitEditApproval: true }, beforePublish: () => { this.root.writeAtomicExclusive(target, `photoshop-claim-${randomBytes(12).toString("hex")}.tmp`, bytes); acquired = true; return { path: target, expected: bytes }; } };
+    }, null, PROVIDER_CLAIM_PATH, false); const job = result.value as unknown as Job; return { acquired, token: acquired ? job.dispatch!.token : null, job };
+  }
+  private activePhotoshopEdit(state: StudioSnapshot, jobId: StudioId<"job">, token: string) { const job = state.jobs.find(j => j.jobId === jobId); if (!job || !isPhotoshopEditJob(job)) return photoshopFail("PHOTOSHOP_JOB_BINDING"); const e = readPhotoshopEditJob(job); if (job.state !== "RUNNING" || job.dispatch?.token !== token || !this.root.readFile([...resolveStudioPath(state.project.projectId, "generation").split("/"), "photoshop-jobs", jobId, "claim.json"], 4096).equals(Buffer.from(canonical({ projectId: state.project.projectId, jobId, token, proposalDigest: e.proposalDigest })))) photoshopFail("PHOTOSHOP_NOT_ACTIVE"); return { job, execution: e }; }
+  checkpointPhotoshopEdit(projectId: StudioId<"project">, jobId: StudioId<"job">, token: string, process: NonNullable<PhotoshopExecution["process"]>, key: string, actor: string, at: string): StudioResult { return this.apply(projectId, key, jsonObject({ type: "CHECKPOINT_PHOTOSHOP_EDIT", jobId, token, process }), actor, at, state => { const { job, execution: e } = this.activePhotoshopEdit(state, jobId, token); if (e.process !== null && digest(e.process) !== digest(process)) photoshopFail("PHOTOSHOP_PROCESS_CHANGED"); retainBlenderEditorialBaseline(this.root, state); e.process = process; job.checkpoint = photoshopCheckpoint(e); readPhotoshopEditJob(job); return { type: "JOB_CHECKPOINTED", subjectId: jobId, code: "PHOTOSHOP_PROCESS_RECORDED", value: json(job), details: { photoshopOperation: true } }; }, null, PROVIDER_CLAIM_PATH, false); }
+  publishPhotoshopEdit(projectId: StudioId<"project">, jobId: StudioId<"job">, token: string, psdBytes: Buffer, pngBytes: Buffer, inspection: PhotoshopInspection, proof: PhotoshopVerification, key: string, actor: string, at: string): StudioResult {
+    assertStudioCompatibilityImportAllowed(); return this.apply(projectId, key, jsonObject({ type: "PUBLISH_PHOTOSHOP_EDIT", jobId, token, psdHash: sha(psdBytes), pngHash: sha(pngBytes), inspection, proof }), actor, at, state => {
+      const { job, execution: e } = this.activePhotoshopEdit(state, jobId, token), v = validatePhotoshopVerification(proof, e.proposal), parent = state.assets.find(a => assetKey(a) === assetKey(e.proposal.source))!;
+      if (!e.process || !parent || state.assets.filter(a => a.assetId === parent.assetId).at(-1)?.version !== parent.version) photoshopFail("PHOTOSHOP_SOURCE_STALE"); const before = this.readPhotoshopSource(projectId, parent); assertPhotoshopOnlyTextChanged(before.inspection, inspection, e.proposal); assertPhotoshopOutputBuffers(psdBytes, pngBytes, v);
+      if (v.beforeSemanticDigest !== before.inspection.semanticDigest || v.afterSemanticDigest !== inspection.semanticDigest || v.backgroundPixelsSha256 !== inspection.backgroundPixelsSha256 || v.outputSha256 !== inspection.psdSha256 || v.outputBytes !== inspection.psdBytes || digest(v.canvas) !== digest(inspection.canvas)) photoshopFail("PHOTOSHOP_VERIFICATION_FAILED");
+      const source = { assetId: parent.assetId, version: parent.version + 1 }, indexPath = `${resolveStudioPath(projectId,"generation")}/native-photoshop/${v.outputSha256}.psd.json`;
+      const d = validatePhotoshopSourceDescriptor({ ...before, format: "studio-photoshop-source-revision-v1", source: { ...before.source, relativeName: `native-v${source.version}.psd`, sha256: v.outputSha256, byteLength: psdBytes.length }, inspection, revision: { parent: e.proposal.source, jobId, proposalDigest: e.proposalDigest, originalSha256: before.revision?.originalSha256 ?? before.source.sha256, nativeStorage: { format: "studio-footage-chunks-v1", indexPath }, verification: v } }); const descriptorBytes = Buffer.from(canonical(d)), contentHash = sha(descriptorBytes);
+      const native = validateAssetManifest({ ...copy(parent), ...source, sourcePath: resolveAssetPath(projectId, source, "DOCUMENT", contentHash), contentHash, createdAt: at, lineage: [e.proposal.source], provenance: { ...copy(parent.provenance), jobId, timestamp: at, contentHash, parentAssets: [e.proposal.source], adapterMetadata: { ...copy(parent.provenance.adapterMetadata!), settings: { ...copy(parent.provenance.adapterMetadata!.settings), format: d.format, descriptorHash: contentHash, psdSha256: d.source.sha256 } } } });
+      const preview = { assetId: `asset_photoshop_preview_${digest({ projectId, jobId }).slice(0,24)}` as StudioId<"asset">, version: 1 }, image = validateAssetManifest({ ...copy(native), ...preview, assetType: "IMAGE", sourcePath: resolveAssetPath(projectId, preview, "IMAGE", v.pngSha256), contentHash: v.pngSha256, lineage: [source], provenance: { ...copy(native.provenance), contentHash: v.pngSha256, parentAssets: [source], adapterMetadata: { adapterId: PHOTOSHOP_PREVIEW_ADAPTER, provider: null, model: null, providerJobId: null, externalGenerationId: null, settings: { format: "studio-photoshop-preview-v1", shotId: job.shotId, width: v.canvas.width, height: v.canvas.height, byteLength: pngBytes.length, sourceLabel: `${before.label} — PSD v${source.version}`, proposalDigest: e.proposalDigest } } } });
+      retainBlenderEditorialBaseline(this.root, state); state.assets.push(native, image); e.phase = "COMPLETED"; e.verification = v; e.source = source; e.preview = preview; job.outputs = [source, preview]; job.state = "SUCCEEDED"; job.finishedAt = at; job.dispatch!.state = "COMPLETED"; job.adapterMetadata = { adapterId: PHOTOSHOP_TEXT_ADAPTER, provider: null, model: null, providerJobId: null, externalGenerationId: null, settings: { proposalDigest: e.proposalDigest, psdSha256: v.outputSha256, pngSha256: v.pngSha256 } }; job.checkpoint = photoshopCheckpoint(e); validatePhotoshopOutputPair(job, state.assets);
+      return { type: "JOB_COMPLETED", subjectId: jobId, code: "PHOTOSHOP_PSD_PNG_PUBLISHED", value: json({ jobId, source, preview, verification: v }), details: { photoshopOperation: true, takeSelected: false, creativeApprovalGranted: false }, beforePublish: () => { writeStudioFootageSource(this.root, indexPath, { byteLength: psdBytes.length, contentHash: v.outputSha256, read: (o,l) => psdBytes.subarray(o,o+l) }); writeStudioFootageSource(this.root, image.sourcePath, { byteLength: pngBytes.length, contentHash: v.pngSha256, read: (o,l) => pngBytes.subarray(o,o+l) }); this.writePhotoshopDescriptor(native, descriptorBytes); } };
+    }, null, PROVIDER_CLAIM_PATH, false);
+  }
+  terminatePhotoshopEdit(projectId: StudioId<"project">, jobId: StudioId<"job">, token: string, phase: "FAILED" | "INTERRUPTED", code: string, key: string, actor: string, at: string): StudioResult { if (!["FAILED", "INTERRUPTED"].includes(phase) || !/^[A-Z0-9_]{1,80}$/u.test(code)) photoshopFail(); return this.apply(projectId, key, jsonObject({ type: "TERMINATE_PHOTOSHOP_EDIT", jobId, token, phase, code }), actor, at, state => { const { job, execution: e } = this.activePhotoshopEdit(state, jobId, token); retainBlenderEditorialBaseline(this.root, state); e.phase = phase; job.state = "FAILED"; job.finishedAt = at; job.dispatch!.state = "ACKNOWLEDGED"; job.error = { code, message: "No complete PSD/PNG pair was published. No automatic retry.", retryable: false }; job.checkpoint = photoshopCheckpoint(e); readPhotoshopEditJob(job); return { type: "JOB_FAILED", subjectId: jobId, code, value: json(job), details: { photoshopOperation: true } }; }, null, PROVIDER_CLAIM_PATH, false); }
+  reviewPhotoshopEdit(input: { projectId: StudioId<"project">; jobId: StudioId<"job">; proposalDigest: string; decision: PhotoshopReview["decision"]; note: string; requestedAt: string }, key: string, actor: string): StudioResult { const review = validatePhotoshopReview({ decision: input.decision, note: input.note, at: input.requestedAt }); return this.apply(input.projectId, key, jsonObject({ type: "REVIEW_PHOTOSHOP_EDIT", input }), actor, input.requestedAt, state => { const job = state.jobs.find(j => j.jobId === input.jobId); if (!job || !isPhotoshopEditJob(job)) return photoshopFail("PHOTOSHOP_JOB_BINDING"); const e = readPhotoshopEditJob(job); if (e.proposalDigest !== input.proposalDigest || e.phase !== "COMPLETED" || e.review !== null) photoshopFail("PHOTOSHOP_REVIEW_NOT_AVAILABLE"); validatePhotoshopOutputPair(job, state.assets); retainBlenderEditorialBaseline(this.root, state); e.review = review; job.checkpoint = photoshopCheckpoint(e); readPhotoshopEditJob(job); return { type: "JOB_CHECKPOINTED", subjectId: job.jobId, code: "PHOTOSHOP_RESULT_REVIEWED", value: json({ jobId: job.jobId, review, source: e.source, preview: e.preview }), details: { photoshopOperation: true, executionAuthorityGranted: false, takeSelected: false } }; }, null, PROVIDER_CLAIM_PATH, false); }
   readBlenderSource(projectId: StudioId<"project">, ref: AssetRef): BlenderSourceDescriptor {
     const asset = this.readSnapshot(projectId).assets.find(item => assetKey(item) === assetKey(ref));
     if (!asset || !isBlenderSourceAsset(asset)) return blenderFail("BLENDER_SOURCE_NOT_FOUND");
@@ -1440,8 +1608,241 @@ export class StudioRepository {
       return { type: phase === "CANCELLED" ? "JOB_CANCELLED" : "JOB_FAILED", subjectId: jobId, code, value: json(job), details: { blenderOperation: true } };
     }, null, PROVIDER_CLAIM_PATH, false);
   }
+  private imageArtifactPath(projectId: StudioId<"project">, artifactHash: string): string[] {
+    if (!/^[a-f0-9]{64}$/u.test(artifactHash)) return fail("IMAGE_ARTIFACT_INVALID", "Use an immutable generation-source reference.");
+    return [...resolveStudioPath(projectId,"generation").split("/"),"sources",artifactHash+".json"];
+  }
+  readImageGeneration(projectId: StudioId<"project">, jobId: StudioId<"job">) {
+    const job=this.readSnapshot(projectId).jobs.find(j=>j.jobId===jobId);
+    if(!job||!isStudioImageJob(job))return fail("IMAGE_JOB_NOT_FOUND","The exact local-image job is unavailable.");
+    const execution=readStudioImageJob(job), bytes=this.root.readFile(this.imageArtifactPath(projectId,execution.artifactHash),STUDIO_IMAGE_ARTIFACT_MAX_BYTES);
+    const artifact=parseStudioJson(bytes.toString("utf8")) as {format:string;proposal:ImageGenerationProposal;workflow:JsonObject};
+    const proposal=validateImageGenerationProposal(artifact.proposal),prompt=this.readSnapshot(projectId).definitions.find(item=>"promptId" in item&&item.promptId===`prompt_image_${execution.proposalId.slice(0,24)}`);
+    if(!prompt||!("promptId" in prompt)||prompt.text!==proposal.prompt||prompt.negativePrompt!==(proposal.negativePrompt||null)||digest(prompt.references)!==digest(job.inputs))return fail("IMAGE_PROMPT_BINDING","The retained canonical prompt differs from the approved image plan.");
+    if(sha(bytes)!==execution.artifactHash||canonical(artifact)!==bytes.toString("utf8")||artifact.format!=="studio-image-generation-source-v1"||Object.keys(artifact).sort().join()!=="format,proposal,workflow"||proposal.projectId!==projectId||proposal.shotId!==job.shotId||imageGenerationProposalDigest(proposal)!==execution.proposalDigest||digest(job.inputs)!==digest(proposal.input?[{assetId:proposal.input.assetId,version:proposal.input.version}]:[])||digest(artifact.workflow)!==digest(buildImageGenerationWorkflow(proposal,execution.promptId)))return fail("IMAGE_ARTIFACT_INVALID","Retained workflow/settings no longer match the exact approved image plan.");
+    return {job:copy(job),execution:copy(execution),proposal:copy(proposal),artifactHash:execution.artifactHash};
+  }
+  /** Project-scoped source of record; not an HTTP file/path reader. */
+  readReferenceImageOriginal(projectId: StudioId<"project">, ref: {assetId: string; version: number; contentHash: string}): Buffer {
+    const asset = this.readSnapshot(projectId).assets.find(a => a.assetId === ref.assetId && a.version === ref.version && a.contentHash === ref.contentHash);
+    if (!asset) return fail("REFERENCE_MISSING", "The saved reference image was not found in this project.");
+    return referenceOriginal(this.root, asset);
+  }
+  importReferenceImage(projectId: StudioId<"project">, label: string, input: QualifiedReferenceImage, at: string) {
+    assertStudioCompatibilityImportAllowed();
+    const snapshot = this.readSnapshot(projectId), id = referenceAssetId(input.originalSha256);
+    const existing = snapshot.assets.find(a => a.assetId === id);
+    const asset = existing ?? makeReferenceAsset(projectId, snapshot.project.currency, input, label, at);
+    if (existing) {
+      // Reload/reselection never grants another registration, nor can a stale
+      // receipt stand in for either actual retained file.
+      if (existing.version !== 1 || existing.contentHash !== input.preparedSha256 ||
+          !this.assetContent(existing).equals(input.prepared) || !referenceOriginal(this.root, existing).equals(input.original))
+        return fail("REFERENCE_MISMATCH", "The retained source or fitted reference changed.");
+    } else {
+      this.apply(projectId, `reference_${input.originalSha256}`, jsonObject({ type: "IMPORT_REFERENCE_IMAGE", sourceSha256: input.originalSha256, preparedSha256: input.preparedSha256, label }),
+        "local-studio-reference-import", at, state => {
+          if (state.assets.some(a => a.assetId === id)) return fail("REVISION_CONFLICT", "This image was registered by another action.");
+          if (state.assets.filter(a => a.assetType === "IMAGE").length >= 64)
+            return fail("REFERENCE_PICKER_FULL", "Chat can offer at most 64 project images. No new reference was saved.");
+          state.assets.push(asset);
+          return { type: "ASSET_REGISTERED", subjectId: id, code: "REFERENCE_IMAGE_IMPORTED",
+            value: json({ assetId: id, version: 1, originalSha256: input.originalSha256, contentHash: asset.contentHash }),
+            beforePublish: () => writeReferenceFiles(this.root, asset, input) };
+        }, null, PROVIDER_CLAIM_PATH, false);
+    }
+    return { original: {sha256: input.originalSha256, width: input.width, height: input.height},
+      image: {assetId: id, version: asset.version, contentHash: asset.contentHash, label: String(asset.provenance.adapterMetadata!.settings.sourceLabel), width: 512, height: 512},
+      replayed: Boolean(existing) };
+  }
+  readImageGenerationInput(projectId:StudioId<"project">,input:{assetId:string;version:number;sha256:string}):Buffer {
+    const asset=this.readSnapshot(projectId).assets.find(a=>a.assetId===input.assetId&&a.version===input.version);
+    if(!asset||asset.assetType!=="IMAGE"||asset.contentHash!==input.sha256)return fail("IMAGE_INPUT_STALE","Choose the exact saved project image version again.");
+    const bytes=this.assetContent(asset);
+    if(this.editorialMediaType(asset,bytes)!=="image/png"||bytes.length>STUDIO_IMAGE_MAX_BYTES)return fail("IMAGE_INPUT_UNSUPPORTED","This bounded revision workflow accepts a saved PNG image.");
+    return bytes;
+  }
+  prepareImageGeneration(raw:ImageGenerationProposal,configDigest:string,key:string,actor:string,at:string):StudioResult {
+    const proposal=validateImageGenerationProposal(raw),projectId=proposal.projectId as StudioId<"project">,proposalDigest=imageGenerationProposalDigest(proposal),proposalId=digest({projectId,key});
+    if(!/^[a-f0-9]{64}$/u.test(configDigest)||proposal.engineConfigDigest!==configDigest)return fail("IMAGE_CONFIG_BINDING","The qualified local engine identity is missing or differs from the reviewed plan.");
+    return this.apply(projectId,key,jsonObject({type:"PREPARE_IMAGE_GENERATION",proposalDigest,configDigest}),actor,at,state=>{
+      if(!state.shots.some(s=>s.shotId===proposal.shotId))return fail("IMAGE_SHOT_MISSING","Choose a saved project shot.");
+      if(proposal.input)this.readImageGenerationInput(projectId,proposal.input);
+      const promptId=randomUUID(),artifact={format:"studio-image-generation-source-v1",proposal,workflow:buildImageGenerationWorkflow(proposal,promptId)},bytes=Buffer.from(canonical(artifact)),artifactHash=sha(bytes);
+      if(bytes.length>STUDIO_IMAGE_ARTIFACT_MAX_BYTES)return fail("IMAGE_ARTIFACT_CAPACITY","The bounded generation source exceeds its retained-artifact limit.");
+      const execution:StudioImageExecution={format:"studio-image-execution-v1",proposalId,proposalDigest,artifactHash,preparedRevision:state.project.revision+1,promptId,configDigest,phase:"PREPARED",claimHash:null,engineJobId:null,observationDigest:null};
+      const job=validateJob({schemaVersion:1,jobId:`job_image_${proposalId.slice(0,24)}`,type:"GENERATION",projectId,shotId:proposal.shotId,dependencies:[],state:"QUEUED",attempt:0,maxAttempts:1,createdAt:at,startedAt:null,finishedAt:null,adapterMetadata:null,inputs:proposal.input?[{assetId:proposal.input.assetId,version:proposal.input.version}]:[],outputs:[],error:null,checkpoint:imageExecutionCheckpoint(execution),costEstimate:{currency:state.project.currency,minorUnits:0},actualCost:{currency:state.project.currency,minorUnits:0},externalActions:[],requiredGates:[],approvalSubjectHash:proposalDigest,dispatch:null});
+      if(state.jobs.some(j=>j.jobId===job.jobId))return fail("IMAGE_JOB_EXISTS","The proposal already has a retained canonical job.");
+      retainBlenderEditorialBaseline(this.root,state);
+      const destination=this.imageArtifactPath(projectId,artifactHash);
+      try{this.root.writeAtomicExclusive(destination,`image-source-${randomBytes(12).toString("hex")}.tmp`,bytes);}catch(error){if((error as {code?:string}).code!=="already_exists"||!this.root.readFile(destination,STUDIO_IMAGE_ARTIFACT_MAX_BYTES).equals(bytes))throw error;}
+      state.definitions.push(validatePrompt({schemaVersion:1,promptId:`prompt_image_${proposalId.slice(0,24)}`,version:1,text:proposal.prompt,negativePrompt:proposal.negativePrompt||null,references:job.inputs}));state.jobs.push(job);
+      return {type:"JOB_CREATED",subjectId:job.jobId,code:"IMAGE_PROPOSAL_PREPARED",value:json({jobId:job.jobId,proposalId,proposalDigest}),details:{imageOperation:true}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  checkImageGenerationApproval(projectId:StudioId<"project">,jobId:StudioId<"job">,proposalDigest:string,configDigest:string) {
+    const state=this.readSnapshot(projectId),saved=this.readImageGeneration(projectId,jobId),e=saved.execution;
+    if(e.proposalDigest!==proposalDigest||e.configDigest!==configDigest||e.phase!=="PREPARED"||saved.job.dispatch||state.project.revision!==e.preparedRevision)return fail("IMAGE_PROPOSAL_STALE","The exact reviewed image plan is stale or already consumed. No new image job was submitted.");
+    if(saved.proposal.input)this.readImageGenerationInput(projectId,saved.proposal.input);
+    return saved;
+  }
+  acquireImageGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,proposalDigest:string,configDigest:string,claimHash:string,key:string,actor:string,at:string) {
+    if(!/^[a-f0-9]{64}$/u.test(claimHash))return fail("IMAGE_CLAIM_BINDING","A durable image admission is required.");
+    let acquired=false;
+    const result=this.apply(projectId,key,jsonObject({type:"ACQUIRE_IMAGE_GENERATION",jobId,proposalDigest,configDigest,claimHash}),actor,at,state=>{
+      this.checkImageGenerationApproval(projectId,jobId,proposalDigest,configDigest);
+      const job=state.jobs.find(j=>j.jobId===jobId)!,execution=readStudioImageJob(job);
+      retainBlenderEditorialBaseline(this.root,state);
+      job.state="RUNNING";job.attempt=1;job.startedAt=at;job.dispatch={token:randomBytes(24).toString("hex"),state:"INTENT_RECORDED",recordedAt:at};execution.phase="SUBMITTING";execution.claimHash=claimHash;job.checkpoint=imageExecutionCheckpoint(execution);
+      return {type:"JOB_STARTED",subjectId:jobId,code:"IMAGE_EXPLICIT_APPROVAL",value:json({jobId,token:job.dispatch.token,promptId:execution.promptId}),details:{imageOperation:true,explicitImageApproval:true},beforePublish:()=>{acquired=true;}};
+    },null,PROVIDER_CLAIM_PATH,false);
+    return {acquired,result,...this.readImageGeneration(projectId,jobId)};
+  }
+  rejectImageGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,proposalDigest:string,key:string,actor:string,at:string) {
+    return this.apply(projectId,key,jsonObject({type:"REJECT_IMAGE_GENERATION",jobId,proposalDigest}),actor,at,state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId);if(!job||!isStudioImageJob(job))return fail("IMAGE_JOB_NOT_FOUND","The proposal is unavailable.");const execution=readStudioImageJob(job);
+      if(execution.phase!=="PREPARED"||execution.proposalDigest!==proposalDigest||job.dispatch)return fail("IMAGE_REJECTION_STALE","Only an unadmitted exact image proposal can be rejected.");
+      retainBlenderEditorialBaseline(this.root,state);execution.phase="CANCELLED";job.state="CANCELLED";job.finishedAt=at;job.checkpoint=imageExecutionCheckpoint(execution);
+      return {type:"JOB_CANCELLED",subjectId:jobId,code:"IMAGE_PROPOSAL_REJECTED",value:json({jobId}),details:{imageOperation:true}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  observeImageGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,token:string,input:{phase:"QUEUED"|"RUNNING"|"UNCERTAIN"|"FAILED"|"CANCELLED";engineJobId:string|null;observationDigest:string;errorCode:string|null},key:string,actor:string,at:string) {
+    return this.apply(projectId,key,jsonObject({type:"OBSERVE_IMAGE_GENERATION",jobId,token,...input}),actor,at,state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId);if(!job||!isStudioImageJob(job))return fail("IMAGE_JOB_NOT_FOUND","The exact image job is unavailable.");const execution=readStudioImageJob(job);
+      if(job.attempt!==1||job.dispatch?.token!==token||["COMPLETED","FAILED","CANCELLED"].includes(execution.phase)||input.engineJobId!==null&&input.engineJobId!==execution.promptId||!/^[a-f0-9]{64}$/u.test(input.observationDigest)||input.errorCode!==null&&!/^[A-Z0-9_]{1,128}$/u.test(input.errorCode))return fail("IMAGE_OBSERVATION_BINDING","The engine observation does not match its owned image job.");
+      retainBlenderEditorialBaseline(this.root,state);execution.phase=input.phase;execution.engineJobId=input.engineJobId??execution.engineJobId;execution.observationDigest=input.observationDigest;job.state=input.phase==="FAILED"?"FAILED":input.phase==="CANCELLED"?"CANCELLED":"WAITING_EXTERNAL";job.finishedAt=["FAILED","CANCELLED"].includes(input.phase)?at:null;job.error=input.errorCode?{code:input.errorCode,message:input.phase==="UNCERTAIN"?"Submission outcome is uncertain. Existing engine work must be reconciled; no retry was submitted.":"The owned image job did not yield a validated image.",retryable:false}:null;job.dispatch.state="ACKNOWLEDGED";job.checkpoint=imageExecutionCheckpoint(execution);
+      return {type:input.phase==="FAILED"?"JOB_FAILED":input.phase==="CANCELLED"?"JOB_CANCELLED":"JOB_CHECKPOINTED",subjectId:jobId,code:"IMAGE_ENGINE_OBSERVED",value:json({jobId,phase:input.phase}),details:{imageOperation:true}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  publishImageGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,token:string,output:{mime:"image/png";bytes:Buffer;sha256:string;width:number;height:number;promptId:string;proposalDigest:string},key:string,actor:string,at:string) {
+    const saved=this.readImageGeneration(projectId,jobId),proposal=saved.proposal;
+    if(saved.job.dispatch?.token!==token||output.promptId!==saved.execution.promptId||output.proposalDigest!==saved.execution.proposalDigest)return fail("IMAGE_PUBLICATION_BINDING","The output does not belong to this exact consumed image job.");
+    if(saved.execution.phase==="COMPLETED") {const asset=this.readSnapshot(projectId).assets.find(a=>a.assetId===saved.job.outputs[0].assetId&&a.version===saved.job.outputs[0].version)!;if(asset.contentHash!==output.sha256)return fail("IMAGE_DUPLICATE_CONFLICT","The same job returned a different output; its original is retained.");return {status:"APPLIED" as const,code:"IMAGE_ALREADY_PUBLISHED",revision:this.readSnapshot(projectId).project.revision,value:json({assetId:asset.assetId,version:asset.version})};}
+    const bytes=Buffer.from(output.bytes);
+    if(output.mime!=="image/png"||bytes.length<24||bytes.length>STUDIO_IMAGE_MAX_BYTES||sha(bytes)!==output.sha256||output.width!==proposal.settings.width||output.height!==proposal.settings.height||output.promptId!==saved.execution.promptId||output.proposalDigest!==saved.execution.proposalDigest||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))return fail("IMAGE_OUTPUT_INVALID","The decoded image output does not match the approved job and bounded format.");
+    return this.apply(projectId,key,jsonObject({type:"PUBLISH_IMAGE_GENERATION",jobId,token,contentHash:output.sha256,byteLength:bytes.length,promptId:output.promptId,proposalDigest:output.proposalDigest}),actor,at,state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId)!,execution=readStudioImageJob(job);
+      if(job.attempt!==1||job.dispatch?.token!==token||["PREPARED","COMPLETED","FAILED","CANCELLED"].includes(execution.phase))return fail("IMAGE_PUBLICATION_BINDING","Only the exact admitted image job can publish its validated output.");
+      retainBlenderEditorialBaseline(this.root,state);
+      const ref:AssetRef={assetId:`asset_image_${digest({projectId,jobId}).slice(0,24)}`,version:1};
+      const metadata={adapterId:STUDIO_IMAGE_ADAPTER,provider:"COMFYUI",model:"v1-5-pruned-emaonly-fp16.safetensors",providerJobId:execution.promptId,externalGenerationId:execution.promptId,settings:{artifactHash:execution.artifactHash,proposalDigest:execution.proposalDigest,engineId:proposal.engineId,modelSha256:proposal.modelSha256,shotId:job.shotId!,sourceLabel:proposal.input?"Revised image":"Generated image",contentType:"image/png",byteLength:bytes.length,width:output.width,height:output.height,seed:proposal.settings.seed}};
+      const asset=validateAssetManifest({schemaVersion:1,...ref,projectId,sourcePath:resolveAssetPath(projectId,ref,"IMAGE",output.sha256),contentHash:output.sha256,assetType:"IMAGE",approvalState:"DRAFT",dependencies:job.inputs,rights:{status:"UNKNOWN",license:null,evidence:"Local model output. Model terms and creative/rights review remain separate from technical image validation."},createdAt:at,supersededBy:null,lineage:[],provenance:{adapterMetadata:metadata,promptId:`prompt_image_${execution.proposalId.slice(0,24)}`,negativePrompt:proposal.negativePrompt||null,referenceAssets:job.inputs,timestamp:at,cost:{currency:state.project.currency,minorUnits:0},contentHash:output.sha256,parentAssets:job.inputs,jobId,approvalState:"DRAFT",rejectionReason:null}});
+      validateStudioImageAsset(asset);if(state.assets.some(a=>a.assetId===ref.assetId))return fail("IMAGE_DUPLICATE_CONFLICT","An immutable output already occupies this job identity.");state.assets.push(asset);
+      state.qcResults.push(validateQCResult({schemaVersion:1,qcId:`qc_image_${digest({projectId,jobId}).slice(0,24)}`,projectId,subject:ref,rule:"LOCAL_IMAGE_DECODED_ADMISSION",result:"REVIEW",details:"PNG decoded and bounded dimensions, bytes, output count, content hash and owned engine job verified. Visual/prompt alignment and rights require separate review. Flat image; retained workflow/settings are generation sources, not object layers.",createdAt:at}));
+      execution.phase="COMPLETED";execution.engineJobId=execution.promptId;job.state="SUCCEEDED";job.finishedAt=at;job.outputs=[ref];job.error=null;job.adapterMetadata=metadata;job.dispatch.state="COMPLETED";job.checkpoint=imageExecutionCheckpoint(execution);
+      return {type:"JOB_COMPLETED",subjectId:jobId,code:"IMAGE_PUBLISHED",value:json(ref),details:{imageOperation:true},beforePublish:()=>{writeStudioFootageSource(this.root,asset.sourcePath,{byteLength:bytes.length,contentHash:output.sha256,read:(offset,length)=>bytes.subarray(offset,offset+length)});}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  private videoArtifactPath(projectId: StudioId<"project">, artifactHash: string): string[] {
+    if (!/^[a-f0-9]{64}$/u.test(artifactHash)) return fail("VIDEO_ARTIFACT_INVALID", "Use an immutable generation-source reference.");
+    return [...resolveStudioPath(projectId,"generation").split("/"),"sources",artifactHash+".json"];
+  }
+  readVideoGeneration(projectId: StudioId<"project">, jobId: StudioId<"job">) {
+    const job=this.readSnapshot(projectId).jobs.find(j=>j.jobId===jobId);
+    if(!job||!isStudioVideoJob(job))return fail("VIDEO_JOB_NOT_FOUND","The exact local-video job is unavailable.");
+    const execution=readStudioVideoJob(job), bytes=this.root.readFile(this.videoArtifactPath(projectId,execution.artifactHash),STUDIO_VIDEO_ARTIFACT_MAX_BYTES);
+    const artifact=parseStudioJson(bytes.toString("utf8")) as {format:string;proposal:VideoGenerationProposal;workflow:JsonObject};
+    const proposal=validateVideoGenerationProposal(artifact.proposal),prompt=this.readSnapshot(projectId).definitions.find(item=>"promptId" in item&&item.promptId===`prompt_video_${execution.proposalId.slice(0,24)}`);
+    if(!prompt||!("promptId" in prompt)||prompt.text!==proposal.prompt||prompt.negativePrompt!==(proposal.negativePrompt||null)||digest(prompt.references)!==digest(job.inputs))return fail("VIDEO_PROMPT_BINDING","The retained canonical prompt differs from the approved video plan.");
+    if(sha(bytes)!==execution.artifactHash||canonical(artifact)!==bytes.toString("utf8")||artifact.format!=="studio-video-generation-source-v1"||Object.keys(artifact).sort().join()!=="format,proposal,workflow"||proposal.projectId!==projectId||proposal.shotId!==job.shotId||videoGenerationProposalDigest(proposal)!==execution.proposalDigest||digest(job.inputs)!==digest(proposal.input?[{assetId:proposal.input.assetId,version:proposal.input.version}]:[])||digest(artifact.workflow)!==digest(buildVideoGenerationWorkflow(proposal,execution.promptId)))return fail("VIDEO_ARTIFACT_INVALID","Retained workflow/settings no longer match the exact approved video plan.");
+    return {job:copy(job),execution:copy(execution),proposal:copy(proposal),artifactHash:execution.artifactHash};
+  }
+  readVideoGenerationInput(projectId: StudioId<"project">, input: {assetId: string; version: number; sha256: string}): Buffer {
+    const bytes = this.readImageGenerationInput(projectId, input);
+    if (bytes.length < 33 || bytes.readUInt32BE(16) !== 512 || bytes.readUInt32BE(20) !== 512) return fail("VIDEO_INPUT_UNSUPPORTED", "Select an unchanged saved 512 by 512 PNG; this workflow does not crop, resize or stretch source images.");
+    return bytes;
+  }
+  prepareVideoGeneration(raw:VideoGenerationProposal,configDigest:string,key:string,actor:string,at:string):StudioResult {
+    const proposal=validateVideoGenerationProposal(raw),projectId=proposal.projectId as StudioId<"project">,proposalDigest=videoGenerationProposalDigest(proposal),proposalId=digest({projectId,key});
+    if(!/^[a-f0-9]{64}$/u.test(configDigest)||proposal.engineConfigDigest!==configDigest)return fail("VIDEO_CONFIG_BINDING","The qualified local engine identity is missing or differs from the reviewed plan.");
+    return this.apply(projectId,key,jsonObject({type:"PREPARE_VIDEO_GENERATION",proposalDigest,configDigest}),actor,at,state=>{
+      if(!state.shots.some(s=>s.shotId===proposal.shotId))return fail("VIDEO_SHOT_MISSING","Choose a saved project shot.");
+      if(proposal.input)this.readVideoGenerationInput(projectId,proposal.input);
+      const promptId=randomUUID(),artifact={format:"studio-video-generation-source-v1",proposal,workflow:buildVideoGenerationWorkflow(proposal,promptId)},bytes=Buffer.from(canonical(artifact)),artifactHash=sha(bytes);
+      if(bytes.length>STUDIO_VIDEO_ARTIFACT_MAX_BYTES)return fail("VIDEO_ARTIFACT_CAPACITY","The bounded generation source exceeds its retained-artifact limit.");
+      const execution:StudioVideoExecution={format:"studio-video-execution-v1",proposalId,proposalDigest,artifactHash,preparedRevision:state.project.revision+1,promptId,configDigest,phase:"PREPARED",claimHash:null,engineJobId:null,observationDigest:null};
+      const job=validateJob({schemaVersion:1,jobId:`job_video_${proposalId.slice(0,24)}`,type:"GENERATION",projectId,shotId:proposal.shotId,dependencies:[],state:"QUEUED",attempt:0,maxAttempts:1,createdAt:at,startedAt:null,finishedAt:null,adapterMetadata:null,inputs:proposal.input?[{assetId:proposal.input.assetId,version:proposal.input.version}]:[],outputs:[],error:null,checkpoint:videoExecutionCheckpoint(execution),costEstimate:{currency:state.project.currency,minorUnits:0},actualCost:{currency:state.project.currency,minorUnits:0},externalActions:[],requiredGates:[],approvalSubjectHash:proposalDigest,dispatch:null});
+      if(state.jobs.some(j=>j.jobId===job.jobId))return fail("VIDEO_JOB_EXISTS","The proposal already has a retained canonical job.");
+      retainBlenderEditorialBaseline(this.root,state);
+      const destination=this.videoArtifactPath(projectId,artifactHash);
+      try{this.root.writeAtomicExclusive(destination,`video-source-${randomBytes(12).toString("hex")}.tmp`,bytes);}catch(error){if((error as {code?:string}).code!=="already_exists"||!this.root.readFile(destination,STUDIO_VIDEO_ARTIFACT_MAX_BYTES).equals(bytes))throw error;}
+      state.definitions.push(validatePrompt({schemaVersion:1,promptId:`prompt_video_${proposalId.slice(0,24)}`,version:1,text:proposal.prompt,negativePrompt:proposal.negativePrompt||null,references:job.inputs}));state.jobs.push(job);
+      return {type:"JOB_CREATED",subjectId:job.jobId,code:"VIDEO_PROPOSAL_PREPARED",value:json({jobId:job.jobId,proposalId,proposalDigest}),details:{videoOperation:true}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  checkVideoGenerationApproval(projectId:StudioId<"project">,jobId:StudioId<"job">,proposalDigest:string,configDigest:string) {
+    const state=this.readSnapshot(projectId),saved=this.readVideoGeneration(projectId,jobId),e=saved.execution;
+    if(e.proposalDigest!==proposalDigest||e.configDigest!==configDigest||e.phase!=="PREPARED"||saved.job.dispatch||state.project.revision!==e.preparedRevision)return fail("VIDEO_PROPOSAL_STALE","The exact reviewed video plan is stale or already consumed. No new video job was submitted.");
+    if(saved.proposal.input)this.readVideoGenerationInput(projectId,saved.proposal.input);
+    return saved;
+  }
+  acquireVideoGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,proposalDigest:string,configDigest:string,claimHash:string,key:string,actor:string,at:string) {
+    if(!/^[a-f0-9]{64}$/u.test(claimHash))return fail("VIDEO_CLAIM_BINDING","A durable video admission is required.");
+    let acquired=false;
+    const result=this.apply(projectId,key,jsonObject({type:"ACQUIRE_VIDEO_GENERATION",jobId,proposalDigest,configDigest,claimHash}),actor,at,state=>{
+      this.checkVideoGenerationApproval(projectId,jobId,proposalDigest,configDigest);
+      const job=state.jobs.find(j=>j.jobId===jobId)!,execution=readStudioVideoJob(job);
+      retainBlenderEditorialBaseline(this.root,state);
+      job.state="RUNNING";job.attempt=1;job.startedAt=at;job.dispatch={token:randomBytes(24).toString("hex"),state:"INTENT_RECORDED",recordedAt:at};execution.phase="SUBMITTING";execution.claimHash=claimHash;job.checkpoint=videoExecutionCheckpoint(execution);
+      return {type:"JOB_STARTED",subjectId:jobId,code:"VIDEO_EXPLICIT_APPROVAL",value:json({jobId,token:job.dispatch.token,promptId:execution.promptId}),details:{videoOperation:true,explicitVideoApproval:true},beforePublish:()=>{acquired=true;}};
+    },null,PROVIDER_CLAIM_PATH,false);
+    return {acquired,result,...this.readVideoGeneration(projectId,jobId)};
+  }
+  rejectVideoGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,proposalDigest:string,key:string,actor:string,at:string) {
+    return this.apply(projectId,key,jsonObject({type:"REJECT_VIDEO_GENERATION",jobId,proposalDigest}),actor,at,state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId);if(!job||!isStudioVideoJob(job))return fail("VIDEO_JOB_NOT_FOUND","The proposal is unavailable.");const execution=readStudioVideoJob(job);
+      if(execution.phase!=="PREPARED"||execution.proposalDigest!==proposalDigest||job.dispatch)return fail("VIDEO_REJECTION_STALE","Only an unadmitted exact video proposal can be rejected.");
+      retainBlenderEditorialBaseline(this.root,state);execution.phase="CANCELLED";job.state="CANCELLED";job.finishedAt=at;job.checkpoint=videoExecutionCheckpoint(execution);
+      return {type:"JOB_CANCELLED",subjectId:jobId,code:"VIDEO_PROPOSAL_REJECTED",value:json({jobId}),details:{videoOperation:true}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  observeVideoGeneration(projectId:StudioId<"project">,jobId:StudioId<"job">,token:string,input:{phase:"QUEUED"|"RUNNING"|"UNCERTAIN"|"FAILED"|"CANCELLED";engineJobId:string|null;observationDigest:string;errorCode:string|null},key:string,actor:string,at:string) {
+    return this.apply(projectId,key,jsonObject({type:"OBSERVE_VIDEO_GENERATION",jobId,token,...input}),actor,at,state=>{
+      const job=state.jobs.find(j=>j.jobId===jobId);if(!job||!isStudioVideoJob(job))return fail("VIDEO_JOB_NOT_FOUND","The exact video job is unavailable.");const execution=readStudioVideoJob(job);
+      if(job.attempt!==1||job.dispatch?.token!==token||["COMPLETED","FAILED","CANCELLED"].includes(execution.phase)||input.engineJobId!==null&&input.engineJobId!==execution.promptId||!/^[a-f0-9]{64}$/u.test(input.observationDigest)||input.errorCode!==null&&!/^[A-Z0-9_]{1,128}$/u.test(input.errorCode))return fail("VIDEO_OBSERVATION_BINDING","The engine observation does not match its owned video job.");
+      retainBlenderEditorialBaseline(this.root,state);execution.phase=input.phase;execution.engineJobId=input.engineJobId??execution.engineJobId;execution.observationDigest=input.observationDigest;job.state=input.phase==="FAILED"?"FAILED":input.phase==="CANCELLED"?"CANCELLED":"WAITING_EXTERNAL";job.finishedAt=["FAILED","CANCELLED"].includes(input.phase)?at:null;job.error=input.errorCode?{code:input.errorCode,message:input.phase==="UNCERTAIN"?"Submission outcome is uncertain. Existing engine work must be reconciled; no retry was submitted.":"The owned video job did not yield a validated video.",retryable:false}:null;job.dispatch.state="ACKNOWLEDGED";job.checkpoint=videoExecutionCheckpoint(execution);
+      return {type:input.phase==="FAILED"?"JOB_FAILED":input.phase==="CANCELLED"?"JOB_CANCELLED":"JOB_CHECKPOINTED",subjectId:jobId,code:"VIDEO_ENGINE_OBSERVED",value:json({jobId,phase:input.phase}),details:{videoOperation:true}};
+    },null,PROVIDER_CLAIM_PATH,false);
+  }
+  publishVideoGeneration(projectId: StudioId<"project">, jobId: StudioId<"job">, token: string, output: QualifiedVideoGenerationOutput, key: string, actor: string, at: string) {
+    const saved = this.readVideoGeneration(projectId, jobId), proposal = saved.proposal;
+    if (saved.job.dispatch?.token !== token || output.promptId !== saved.execution.promptId || output.proposalDigest !== saved.execution.proposalDigest || output.workflowDigest !== proposal.workflowDigest) return fail("VIDEO_PUBLICATION_BINDING", "The output does not belong to this exact consumed video job.");
+    assertQualifiedVideoOutput(output);
+    if (saved.execution.phase === "COMPLETED") {
+      const snapshot = this.readSnapshot(projectId), asset = snapshot.assets.find(a => a.assetId === saved.job.outputs[0].assetId && a.version === 2)!;
+      const native = snapshot.assets.find(a => a.assetId === asset.assetId && a.version === 1)!;
+      if (asset.contentHash !== output.editorial.contentHash || native.contentHash !== output.native.contentHash || digest(asset.provenance.adapterMetadata!.settings.conversion) !== digest(output.conversion)) return fail("VIDEO_DUPLICATE_CONFLICT", "The same job returned a different output or conversion proof; the retained versions are unchanged.");
+      return {status: "APPLIED" as const, code: "VIDEO_ALREADY_PUBLISHED", revision: snapshot.project.revision, value: json({assetId: asset.assetId, version: 2})};
+    }
+    if (output.native.byteLength < 1 || output.native.byteLength > STUDIO_VIDEO_MAX_BYTES || output.editorial.byteLength < 1 || output.editorial.byteLength > STUDIO_VIDEO_MAX_BYTES || output.editorial.mediaType !== "VIDEO" || output.editorial.contentType !== "video/mp4" || output.conversion.nativeSha256 !== output.native.contentHash || output.conversion.editorialSha256 !== output.editorial.contentHash) return fail("VIDEO_OUTPUT_INVALID", "The retained native and separately qualified derivative must match their exact validation proof.");
+    this.readVideoGenerationInput(projectId, proposal.input);
+    return this.apply(projectId, key, jsonObject({type: "PUBLISH_VIDEO_GENERATION", jobId, token, nativeHash: output.native.contentHash, nativeBytes: output.native.byteLength, editorialHash: output.editorial.contentHash, editorialBytes: output.editorial.byteLength, proofDigest: output.conversion.proofDigest, promptId: output.promptId, proposalDigest: output.proposalDigest}), actor, at, state => {
+      const job = state.jobs.find(j => j.jobId === jobId)!, execution = readStudioVideoJob(job);
+      if (job.attempt !== 1 || job.dispatch?.token !== token || ["PREPARED", "COMPLETED", "FAILED", "CANCELLED"].includes(execution.phase)) return fail("VIDEO_PUBLICATION_BINDING", "Only the exact admitted video job can publish its validated output.");
+      retainBlenderEditorialBaseline(this.root, state);
+      const assetId: StudioId<"asset"> = `asset_video_${digest({projectId,jobId}).slice(0,24)}`, nativeRef: AssetRef = {assetId, version: 1}, ref: AssetRef = {assetId, version: 2};
+      if (state.assets.some(a => a.assetId === assetId)) return fail("VIDEO_DUPLICATE_CONFLICT", "An immutable result already occupies this video job identity.");
+      const settings = {artifactHash: execution.artifactHash, proposalDigest: execution.proposalDigest, engineId: proposal.engineId, workflowDigest: proposal.workflowDigest, models: proposal.models, seed: proposal.settings.seed, shotId: job.shotId!, sourceImage: proposal.input, contentType: "video/mp4", storage: "studio-footage-chunks-v1", nativeTechnical: output.native.technical};
+      const nativeMetadata = {adapterId: STUDIO_VIDEO_NATIVE_ADAPTER, provider: "COMFYUI", model: proposal.models[0].name, providerJobId: execution.promptId, externalGenerationId: execution.promptId, settings: {...settings, sourceLabel: "Generated native video — 24 fps; source only", originalName: "generated-native.mp4", byteLength: output.native.byteLength, acquisition: "NATIVE_LOCAL_IMAGE_TO_VIDEO"}};
+      const editorialMetadata = {adapterId: STUDIO_VIDEO_DERIVED_ADAPTER, provider: "COMFYUI", model: proposal.models[0].name, providerJobId: execution.promptId, externalGenerationId: execution.promptId, settings: {...settings, sourceLabel: "Generated video — qualified 25 fps derivative", originalName: "generated-editorial.mp4", byteLength: output.editorial.byteLength, acquisition: "QUALIFIED_LOCAL_VIDEO_DERIVATIVE", technical: output.editorial.technical, conversion: output.conversion}};
+      const common = {schemaVersion: 1, projectId, assetType: "VIDEO", approvalState: "DRAFT", rights: {status: "UNKNOWN", license: null, evidence: "Local model output. Model terms, creative quality and rights require separate review. This is flat video, not editable object geometry or native animation keys."}, createdAt: at, supersededBy: null};
+      const provenance = {promptId: `prompt_video_${execution.proposalId.slice(0,24)}`, negativePrompt: proposal.negativePrompt || null, referenceAssets: job.inputs, timestamp: at, cost: {currency: state.project.currency, minorUnits: 0}, jobId, approvalState: "DRAFT", rejectionReason: null};
+      const native = validateAssetManifest({...common, ...nativeRef, sourcePath: resolveAssetPath(projectId, nativeRef, "VIDEO", output.native.contentHash), contentHash: output.native.contentHash, dependencies: job.inputs, lineage: [], provenance: {...provenance, adapterMetadata: nativeMetadata, contentHash: output.native.contentHash, parentAssets: job.inputs}});
+      const editorial = validateAssetManifest({...common, ...ref, sourcePath: resolveAssetPath(projectId, ref, "VIDEO", output.editorial.contentHash), contentHash: output.editorial.contentHash, dependencies: [...job.inputs, nativeRef], lineage: [nativeRef], provenance: {...provenance, adapterMetadata: editorialMetadata, contentHash: output.editorial.contentHash, parentAssets: [nativeRef]}});
+      validateStudioVideoAsset(native); validateStudioVideoAsset(editorial); assertFootageCollection([...state.assets, native, editorial]); state.assets.push(native, editorial);
+      state.qcResults.push(validateQCResult({schemaVersion: 1, qcId: `qc_video_${digest({projectId,jobId}).slice(0,24)}`, projectId, subject: ref, rule: "LOCAL_VIDEO_DECODED_ADMISSION", result: "REVIEW", details: "Both complete streams decoded and source/workflow/job/hash verified. Native 81 frames at 24 fps (3.375 s) retained as v1; v2 is 84 frames at 25 fps (3.36 s), nearest-frame resampling (-15 ms), no crop/stretch/sound. BT.601-limited to BT.709-limited numerical conversion; SDR BT.709 primaries/transfer are explicit interpretation assumptions. Creative motion and rights remain unreviewed.", createdAt: at}));
+      execution.phase = "COMPLETED"; execution.engineJobId = execution.promptId; job.state = "SUCCEEDED"; job.finishedAt = at; job.outputs = [ref]; job.error = null; job.adapterMetadata = editorial.provenance.adapterMetadata; job.dispatch.state = "COMPLETED"; job.checkpoint = videoExecutionCheckpoint(execution);
+      return {type: "JOB_COMPLETED", subjectId: jobId, code: "VIDEO_PUBLISHED", value: json(ref), details: {videoOperation: true, takeSelected: false}, beforePublish: () => {
+        assertQualifiedVideoOutput(output);
+        writeStudioFootageSource(this.root, native.sourcePath, output.native);
+        writeStudioFootageSource(this.root, editorial.sourcePath, output.editorial);
+      }};
+    }, null, PROVIDER_CLAIM_PATH, false);
+  }
   createJob(input: Job, key: string, actor: string): StudioResult {
-    if (isBlenderJob(input) || isBlenderEditJob(input)) return fail("MANAGED_BLENDER_ONLY", "Native jobs require their dedicated preparation boundary.");
+    if (isStudioVideoJob(input)) return fail("MANAGED_VIDEO_ONLY", "Local-video jobs require their exact reviewed preparation boundary.");
+    if (isStudioImageJob(input)) return fail("MANAGED_IMAGE_ONLY", "Local-image jobs require their exact reviewed preparation boundary.");
+    if (isBlenderJob(input) || isBlenderEditJob(input) || isPhotoshopEditJob(input)) return fail("MANAGED_BLENDER_ONLY", "Native jobs require their dedicated preparation boundary.");
     if (isEstimateJob(input)) return fail("MANAGED_ESTIMATE_ONLY", "Estimate intents require their dedicated preparation boundary.");
     if (Object.prototype.hasOwnProperty.call(input.checkpoint ?? {}, "providerExecution")) return fail("MANAGED_PROVIDER_ONLY", "Provider intents require the dedicated preparation boundary.");
     const job = validateJob(input); return this.apply(job.projectId, key, jsonObject({ type: "CREATE_JOB", job }), actor, job.createdAt, state => {
@@ -1456,7 +1857,9 @@ export class StudioRepository {
     const cleanCost = json(costPolicy) as unknown as CostPolicy, cleanPolicy = json(policy) as unknown as ExternalExecutionPolicy;
     return this.apply(projectId, key, jsonObject({ type: "START_JOB", jobId, costPolicy: cleanCost, policy: cleanPolicy }), actor, now, state => {
       const job = state.jobs.find(item => item.jobId === jobId); if (!job) return fail("MISSING_JOB", "Job not registered.");
-      if (isBlenderJob(job) || isBlenderEditJob(job)) return fail("MANAGED_BLENDER_ONLY", "Native start requires exact single-use authority.");
+      if (isStudioImageJob(job)) return fail("MANAGED_IMAGE_ONLY", "Local-image submission requires exact single-use approval.");
+      if (isStudioVideoJob(job)) return fail("MANAGED_VIDEO_ONLY", "Local-video submission requires exact single-use approval.");
+      if (isBlenderJob(job) || isBlenderEditJob(job) || isPhotoshopEditJob(job)) return fail("MANAGED_BLENDER_ONLY", "Native start requires exact single-use authority.");
       if (isEstimateJob(job)) return fail("MANAGED_ESTIMATE_ONLY", "Estimate-only authority cannot enter generic generation dispatch.");
       if (isManagedProviderJob(job)) return fail("MANAGED_PROVIDER_ONLY", "Provider intents require scoped single-use acquisition.");
       const blocked = (code: string, reasons: JsonValue = null): Change => ({ type: "JOB_BLOCKED", subjectId: jobId, code, blocked: true, value: reasons });
@@ -1480,7 +1883,9 @@ export class StudioRepository {
     });
   }
   checkpointJob(projectId: StudioId<"project">, jobId: StudioId<"job">, checkpoint: JsonObject, key: string, actor: string, now: string): StudioResult {
-    if (Object.hasOwn(checkpoint, "blenderExecution") || Object.hasOwn(checkpoint, "blenderEdit") || this.readSnapshot(projectId).jobs.some(job => job.jobId === jobId && (isBlenderJob(job) || isBlenderEditJob(job)))) return fail("MANAGED_BLENDER_ONLY", "Native checkpoints require their dedicated binding boundary.");
+    if (Object.hasOwn(checkpoint, "videoGeneration") || this.readSnapshot(projectId).jobs.some(job => job.jobId === jobId && isStudioVideoJob(job))) return fail("MANAGED_VIDEO_ONLY", "Local-video observations require their dedicated job binding.");
+    if (Object.hasOwn(checkpoint,"imageGeneration") || this.readSnapshot(projectId).jobs.some(job=>job.jobId===jobId&&isStudioImageJob(job))) return fail("MANAGED_IMAGE_ONLY", "Local-image observations require their dedicated job binding.");
+    if (Object.hasOwn(checkpoint, "blenderExecution") || Object.hasOwn(checkpoint, "blenderEdit") || Object.hasOwn(checkpoint, "photoshopEdit") || this.readSnapshot(projectId).jobs.some(job => job.jobId === jobId && (isBlenderJob(job) || isBlenderEditJob(job) || isPhotoshopEditJob(job)))) return fail("MANAGED_BLENDER_ONLY", "Native checkpoints require their dedicated binding boundary.");
     const clean = jsonObject(checkpoint); return this.apply(projectId, key, jsonObject({ type: "CHECKPOINT", jobId, checkpoint: clean }), actor, now, state => { const job = state.jobs.find(item => item.jobId === jobId); if (!job || !["RUNNING", "WAITING_EXTERNAL"].includes(job.state)) return fail("INVALID_JOB_STATE", "Only active jobs accept checkpoints."); if (isEstimateJob(job) || Object.prototype.hasOwnProperty.call(clean, "estimateExecution")) return fail("MANAGED_ESTIMATE_ONLY", "Estimate checkpoints cannot be replaced by generic commands."); if (isManagedProviderJob(job) || Object.prototype.hasOwnProperty.call(clean, "providerExecution")) return fail("MANAGED_PROVIDER_ONLY", "Managed intent checkpoints cannot be replaced by generic commands."); job.checkpoint = clean; return { type: "JOB_CHECKPOINTED", subjectId: jobId, code: "CHECKPOINT_SAVED" }; });
   }
   recoveryPlan(projectId: StudioId<"project">, jobId: StudioId<"job">): { action: "NONE" | "RECONCILE_EXTERNAL" | "RESUME_LOCAL_CHECKPOINT" | "AWAIT_EXPLICIT_START"; job: Job } {
@@ -1507,7 +1912,9 @@ export class StudioRepository {
     return { action: ["SUCCEEDED", "CANCELLED"].includes(job.state) ? "NONE" : job.dispatch ? "RECONCILE_EXTERNAL" : job.state === "RUNNING" ? "RESUME_LOCAL_CHECKPOINT" : "AWAIT_EXPLICIT_START", job };
   }
   finishJob(projectId: StudioId<"project">, jobId: StudioId<"job">, input: { state: "SUCCEEDED" | "FAILED" | "CANCELLED" | "WAITING_EXTERNAL"; outputs: AssetRef[]; error: Job["error"]; actualCost: Job["actualCost"]; adapterMetadata: Job["adapterMetadata"]; dispatchToken: string | null }, key: string, actor: string, now: string): StudioResult {
-    if (this.readSnapshot(projectId).jobs.some(job => job.jobId === jobId && (isBlenderJob(job) || isBlenderEditJob(job)))) return fail("MANAGED_BLENDER_ONLY", "Native outcomes require their dedicated publication boundary.");
+    if (this.readSnapshot(projectId).jobs.some(job=>job.jobId===jobId&&isStudioImageJob(job))) return fail("MANAGED_IMAGE_ONLY", "Local-image outcomes require validated owned engine output.");
+    if (this.readSnapshot(projectId).jobs.some(job => job.jobId === jobId && isStudioVideoJob(job))) return fail("MANAGED_VIDEO_ONLY", "Local-video outcomes require the retained native and qualified derivative proof.");
+    if (this.readSnapshot(projectId).jobs.some(job => job.jobId === jobId && (isBlenderJob(job) || isBlenderEditJob(job) || isPhotoshopEditJob(job)))) return fail("MANAGED_BLENDER_ONLY", "Native outcomes require their dedicated publication boundary.");
     const clean = jsonObject(input) as unknown as typeof input;
     return this.apply(projectId, key, jsonObject({ type: "FINISH_JOB", jobId, input: clean }), actor, now, state => {
       const job = state.jobs.find(item => item.jobId === jobId); if (!job || ["SUCCEEDED", "FAILED", "CANCELLED"].includes(job.state)) return fail("JOB_TERMINAL", "Terminal jobs cannot be overwritten or repeated.");

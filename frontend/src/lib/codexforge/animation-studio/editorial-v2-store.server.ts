@@ -16,7 +16,12 @@ import { timelineFrameRateFromSavedFps } from "./editorial-v2-viewer";
 import { isLocalFootageAsset, isQualifiedLocalMediaAsset, localFootageStorageBinding, localMediaTechnicalMetadata, validateLocalFootageAsset } from "./footage-contract";
 import { isBlenderDerivedMediaAsset } from "./footage-contract";
 import { assertBlenderOnlySnapshotExtension } from "./blender-source-store.server";
+import { isStudioImageAsset, isStudioImageJob, readStudioImageJob, validateStudioImageAsset } from "./image-generation-record.server";
+import { isStudioVideoJob, validateStudioVideoOutputPair } from "./video-generation-record.server";
+import { isGeneratedVideoDerivedAsset, isGeneratedVideoNativeAsset } from "./footage-contract";
 import { readBlenderJob } from "./blender-source-identity.server";
+import { isPhotoshopPreviewAsset, isPhotoshopEditJob } from "./photoshop-contract";
+import { validatePhotoshopOutputPair, readPhotoshopEditJob } from "./photoshop-identity.server";
 
 const LIMIT = 1_048_576, HEAD_LIMIT = 4096, PLAN_LIMIT = 4096, HASH = /^[a-f0-9]{64}$/u;
 const REVERSIBLE_OPERATIONS = ["INSERT_TAKE_LAYER", "INSERT_TEXT_LAYER", "INSERT_AUDIO_LAYER", "REPLACE_LAYER_TAKE", "SET_LAYER_PROPERTIES", "SET_AUDIO_LAYER_TIMING", "MOVE_LAYER_TIME", "TRIM_LAYER_TIME", "SPLIT_LAYER_TIME", "SET_COMPOSITION_DURATION"] as const;
@@ -113,7 +118,7 @@ function journal(root: CreatorNativeRoot, projectId: StudioId<"project">, journa
   if (value.operation === "COPY_V1_TO_V2") { if (value.format !== "studio-editorial-journal-v2" || value.revision !== 1 || value.change !== null || value.previousHeadHash !== null || value.beforeEntityRoot !== null || value.beforeReceiptRoot !== null) unavailable(); }
   else {
     exact(value.change, "key,beforeHash,afterHash");
-    if (value.operation === "ADMIT_DERIVED_TAKE") { if (typeof value.change.key !== "string" || !/^take:take_blender_[a-f0-9]{24}$/u.test(value.change.key) || value.change.beforeHash !== null) unavailable(); }
+    if (value.operation === "ADMIT_DERIVED_TAKE") { if (typeof value.change.key !== "string" || !/^take:take_(?:blender|image|video|photoshop)_[a-f0-9]{24}$/u.test(value.change.key) || value.change.beforeHash !== null) unavailable(); }
     else { if (typeof value.change.key !== "string" || !value.change.key.startsWith("composition:")) unavailable(); hash(value.change.beforeHash); }
     hash(value.change.afterHash); if (value.previousHeadHash === null || value.revision === 1) unavailable();
   }
@@ -271,6 +276,29 @@ function replay(root: CreatorNativeRoot, snapshot: StudioSnapshot, saved: { head
   if (committed.revision > saved.head.revision || committed.anchorDigest !== digest(saved.head.anchor)) unavailable();
   checkStable(root, snapshot, saved); return true;
 }
+/** Read-only acknowledgement recovery for an exact saved layer command. A loose
+ * journal file is only an intent: completion requires a receipt reachable from
+ * the current head. Return the original commit, not the later head (which may
+ * include Undo/Redo or unrelated edits). No mutation or replay is performed. */
+export function readStudioEditorialV2LayerReceipt(root: CreatorNativeRoot, snapshot: StudioSnapshot, input: unknown, key: string, actor: string) {
+  const r = request(input, key, actor), v = r.value;
+  if (v.operation !== "SET_LAYER_PROPERTIES" && v.operation !== "MOVE_LAYER_TIME") invalid("Only supported saved layer edits have this receipt view.");
+  exact(v, "operation,projectId,expectedRevision,expectedCompositionRevision,compositionId,layerId,requestedAt," + (v.operation === "MOVE_LAYER_TIME" ? "start" : "changes"));
+  if (v.projectId !== snapshot.project.projectId || typeof v.compositionId !== "string" || typeof v.layerId !== "string") invalid();
+  integer(v.expectedRevision); integer(v.expectedCompositionRevision);
+  const saved = readHead(root, snapshot), a = access(root, saved.head.projectId), receiptHash = a.receipts.get(saved.head.receiptRoot, r.keyHash);
+  if (receiptHash === null) { checkStable(root, snapshot, saved); return null; }
+  const committed = journal(root, saved.head.projectId, receiptHash);
+  if (committed.keyHash !== r.keyHash || committed.requestDigest !== r.requestDigest || committed.actor !== actor) conflict();
+  if (committed.revision !== v.expectedRevision + 1 || committed.revision > saved.head.revision || committed.anchorDigest !== digest(saved.head.anchor) || committed.operation !== v.operation || committed.at !== v.requestedAt || !committed.change || committed.change.key !== "composition:" + v.compositionId || committed.change.beforeHash === null) unavailable();
+  const beforeComposition = validateCompositionV2(entityAtHash(a, saved.head.projectId, "composition", v.compositionId, committed.change.beforeHash).value);
+  const afterComposition = validateCompositionV2(entityAtHash(a, saved.head.projectId, "composition", v.compositionId, committed.change.afterHash).value);
+  const currentComposition = validateCompositionV2(entity(a, saved.head, "composition", v.compositionId).value);
+  for (const c of [beforeComposition, afterComposition, currentComposition]) if (c.projectId !== saved.head.projectId || c.compositionId !== v.compositionId) unavailable();
+  if (beforeComposition.revision !== v.expectedCompositionRevision || afterComposition.revision !== v.expectedCompositionRevision + 1 || currentComposition.revision < afterComposition.revision) unavailable();
+  checkStable(root, snapshot, saved);
+  return { commitHash: receiptHash, operation: committed.operation as "SET_LAYER_PROPERTIES" | "MOVE_LAYER_TIME", revision: committed.revision, at: committed.at, beforeComposition, afterComposition, currentRevision: saved.head.revision, currentComposition, providerRequests: 0 as const, generationAllowed: false as const };
+}
 interface PublicationBody {
   revision: number; at: string; actor: string; keyHash: string; requestDigest: string; previousHeadHash: string | null; beforeEntityRoot: string | null; beforeReceiptRoot: string | null;
   operation: "COPY_V1_TO_V2" | "ADMIT_DERIVED_TAKE" | EditorialV2ReversibleOperation | HistoryCommand; change: Journal["change"]; historyTargetHash?: string;
@@ -355,8 +383,24 @@ export function migrateStudioEditorialV2(root: CreatorNativeRoot, snapshot: Stud
   return publish(root, snapshot, a, null, anchor, { revision: 1, at: String(v.requestedAt), actor, keyHash: r.keyHash, requestDigest: r.requestDigest, previousHeadHash: null, beforeEntityRoot: null, beforeReceiptRoot: null, operation: "COPY_V1_TO_V2", change: null }, entityRoot, "COPY");
 }
 type CatalogueLibrary = "PROJECT_LOCAL_C" | "CONFIGURED_D" | "PROJECT_ASSET_REGISTRY";
-function derivedTakeId(asset: Asset): string { return "take_blender_" + digest({ projectId: asset.projectId, assetId: asset.assetId, version: asset.version }).slice(0, 24); }
+function derivedTakeId(asset: Asset): string { return (isPhotoshopPreviewAsset(asset) ? "take_photoshop_" : isStudioImageAsset(asset) ? "take_image_" : isGeneratedVideoDerivedAsset(asset) ? "take_video_" : "take_blender_") + digest({ projectId: asset.projectId, assetId: asset.assetId, version: asset.version }).slice(0, 24); }
 function derivedAssetShot(snapshot: StudioSnapshot, asset: Asset): StudioId<"shot"> {
+  if (isPhotoshopPreviewAsset(asset)) {
+    const job = snapshot.jobs.find(j => j.jobId === asset.provenance.jobId); if (!job || !isPhotoshopEditJob(job) || !job.shotId || asset.projectId !== snapshot.project.projectId) return unavailable(); validatePhotoshopOutputPair(job, snapshot.assets); const e = readPhotoshopEditJob(job);
+    if (!e.preview || e.preview.assetId !== asset.assetId || e.preview.version !== asset.version || !e.review || e.review.decision === "REJECT") return unavailable(); return job.shotId;
+  }
+  if (isGeneratedVideoDerivedAsset(asset)) {
+    const job = snapshot.jobs.find(j => j.jobId === asset.provenance.jobId);
+    if (asset.projectId !== snapshot.project.projectId || !job || !isStudioVideoJob(job) || !job.shotId || job.state !== "SUCCEEDED") unavailable();
+    validateStudioVideoOutputPair(job, snapshot.assets);
+    if (job.outputs[0]?.assetId !== asset.assetId || job.outputs[0]?.version !== 2 || asset.version !== 2) unavailable();
+    return job.shotId;
+  }
+  if(isStudioImageAsset(asset)) {
+    validateStudioImageAsset(asset);const job=snapshot.jobs.find(j=>j.jobId===asset.provenance.jobId);
+    if(asset.projectId!==snapshot.project.projectId||!job||!isStudioImageJob(job)||job.state!=="SUCCEEDED"||!job.shotId||job.outputs.length!==1||job.outputs[0].assetId!==asset.assetId||job.outputs[0].version!==asset.version)unavailable();
+    const e=readStudioImageJob(job);if(e.phase!=="COMPLETED"||e.proposalDigest!==asset.provenance.adapterMetadata!.settings.proposalDigest||e.artifactHash!==asset.provenance.adapterMetadata!.settings.artifactHash||asset.provenance.adapterMetadata!.settings.shotId!==job.shotId)unavailable();return job.shotId;
+  }
   if (!isBlenderDerivedMediaAsset(asset) || asset.projectId !== snapshot.project.projectId) unavailable();
   validateLocalFootageAsset(asset);
   const job = snapshot.jobs.find(candidate => candidate.jobId === asset.provenance.jobId);
@@ -373,7 +417,7 @@ export function admitStudioEditorialV2DerivedTake(root: CreatorNativeRoot, snaps
   if (v.operation !== "ADMIT_DERIVED_TAKE" || v.projectId !== snapshot.project.projectId || typeof v.compositionId !== "string") invalid();
   integer(v.expectedRevision); hash(v.expectedHeadDigest); integer(v.version); assertStudioId(v.assetId, "asset");
   const asset = snapshot.assets.find(item => item.assetId === v.assetId && item.version === v.version);
-  if (!asset) invalid("Choose an existing completed Blender-derived source.");
+  if (!asset || isGeneratedVideoNativeAsset(asset)) invalid("Choose a completed qualified image or video derivative; retained native video is not an editorial source.");
   const shotId = derivedAssetShot(snapshot, asset), takeId = derivedTakeId(asset), saved = readHead(root, snapshot);
   if (replay(root, snapshot, saved, r.keyHash, r.requestDigest)) return { ...summary(saved), takeId };
   if (saved.head.revision !== v.expectedRevision || sha(saved.bytes) !== v.expectedHeadDigest) conflict();
@@ -428,7 +472,7 @@ export function inspectStudioEditorialV2WorkingCopy(root: CreatorNativeRoot, sna
   const takes = [...original.content.takes];
   if (current) {
     const a = access(root, projectId);
-    for (const asset of snapshot.assets.filter(isBlenderDerivedMediaAsset)) {
+    for (const asset of snapshot.assets.filter(asset=>isBlenderDerivedMediaAsset(asset)||isStudioImageAsset(asset)||isGeneratedVideoDerivedAsset(asset)||isPhotoshopPreviewAsset(asset))) {
       const takeId = derivedTakeId(asset), objectHash = a.entities.get(current.head.entityRoot, "take:" + takeId);
       if (objectHash === null) continue;
       const take = validateEditorialTake(entityAtHash(a, projectId, "take", takeId, objectHash).value);
@@ -439,7 +483,7 @@ export function inspectStudioEditorialV2WorkingCopy(root: CreatorNativeRoot, sna
   }
   const takeCatalogue = takes.map(take => {
     const asset = snapshot.assets.find(candidate => candidate.assetId === take.source.assetId && candidate.version === take.source.version);
-    if (!asset || asset.projectId !== projectId || (asset.assetType !== "VIDEO" && asset.assetType !== "IMAGE")) unavailable();
+    if (!asset || isGeneratedVideoNativeAsset(asset) || asset.projectId !== projectId || (asset.assetType !== "VIDEO" && asset.assetType !== "IMAGE")) unavailable();
     if (asset.assetType === "IMAGE") return { takeId: take.takeId, shotId: take.shotId, name: take.name, sourceLabel: take.name, mediaType: "IMAGE" as const, library: "PROJECT_ASSET_REGISTRY" as const, duration: null, eligibility: "READY" as const, reason: null };
     if (!isLocalFootageAsset(asset)) return { takeId: take.takeId, shotId: take.shotId, name: take.name, sourceLabel: take.name, mediaType: "VIDEO" as const, library: "PROJECT_ASSET_REGISTRY" as const, duration: null, eligibility: "SOURCE_DURATION_UNAVAILABLE" as const, reason: "This video Take has no qualified local source-duration record, so exact insertion is unavailable." };
     const media = localMediaCatalogue(asset);
@@ -464,7 +508,7 @@ export function readStudioEditorialV2Composition(root: CreatorNativeRoot, snapsh
   const refs = new Map<string, { assetId: string; version: number; status: "UNCHECKED" }>(), takes = new Map<string, ReturnType<typeof validateEditorialTake>>();
   for (const layer of c.layers) if (layer.source.kind === "ASSET") {
     const ref = layer.source.asset, asset = snapshot.assets.find(x => x.assetId === ref.assetId && x.version === ref.version);
-    if (!asset || asset.assetType !== layer.type) unavailable();
+    if (!asset || isGeneratedVideoNativeAsset(asset) || asset.assetType !== layer.type) unavailable();
     refs.set(ref.assetId + ":" + ref.version, { ...ref, status: "UNCHECKED" });
     if (layer.source.takeId) { const t = validateEditorialTake(entity(a, saved.head, "take", layer.source.takeId).value); if (t.takeId !== layer.source.takeId || t.projectId !== c.projectId || canonical(t.source) !== canonical(ref) || (c.shotId !== null && t.shotId !== c.shotId)) unavailable(); takes.set(t.takeId, t); }
   }

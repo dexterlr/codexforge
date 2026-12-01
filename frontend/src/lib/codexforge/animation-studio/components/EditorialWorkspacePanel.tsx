@@ -5,7 +5,7 @@ import { CompositionPanel } from "./CompositionPanel";
 import { FoundationCopyPanel } from "./FoundationCopyPanel";
 import styles from "./CompositionPanel.module.css";
 
-type Props = { projectId: string; projectName?: string; disabled: boolean; workspaceActive?: boolean; onReturnToProject?: () => void; onBusyChange?: (busy: boolean) => void };
+type Props = { projectId: string; projectName?: string; disabled: boolean; workspaceActive?: boolean; onReturnToProject?: () => void; onBusyChange?: (busy: boolean) => void; onChatBusyChange?: (busy: boolean) => void };
 type Session = { projectId: string; mode: "original" | "copy"; compositionId: string };
 const modeKey = (id: string) => `codexforge.studio.editorial.mode.v2.${id}`;
 function savedMode(value: string, projectId: string): Session {
@@ -20,7 +20,7 @@ function persist(value: Session) {
 }
 
 /** The mode gate owns the parent lock. Child cleanup can never unlock copy mode. */
-export function EditorialWorkspacePanel({ projectId, projectName, disabled, workspaceActive = true, onReturnToProject, onBusyChange }: Props) {
+export function EditorialWorkspacePanel({ projectId, projectName, disabled, workspaceActive = true, onReturnToProject, onBusyChange, onChatBusyChange }: Props) {
   const [session, setSession] = useState<Session | null>(null), [error, setError] = useState("");
   const [originalBusy, setOriginalBusy] = useState(true), [originalReady, setOriginalReady] = useState(false), [copyBusy, setCopyBusy] = useState(true);
   const mode = useRef<Session["mode"] | null>(null), originalBusyRef = useRef(true), originalReadyRef = useRef(false), copyBusyRef = useRef(true);
@@ -74,11 +74,11 @@ export function EditorialWorkspacePanel({ projectId, projectName, disabled, work
       <p className={styles.muted}>Use a source-bound working copy for the exact layer timeline, persistent Undo/Redo and local export. This keeps the original instructions separate.</p>
       <div className={styles.actions}><button type="button" disabled={disabled || originalBusy || !originalReady || !!error} onClick={enter}>Use source-bound working copy</button>{onReturnToProject && <button type="button" onClick={onReturnToProject}>Return to project</button>}</div>
     </section> : <details aria-label="Working-copy boundary"><summary>Working-copy boundary and original editor</summary>
-      <p className={styles.muted}>The working copy is a separate instruction branch, not an independent backup. Editing the original project or original layered instructions elsewhere makes it unavailable. There is no automatic copy-back, rebase or mode change. Provider generation remains disabled.</p>
+      <p className={styles.muted}>The working copy is a separate instruction branch, not an independent backup. Editing the original project or original layered instructions elsewhere makes it unavailable. There is no automatic copy-back, rebase or mode change. Local image and short image-to-video availability is shown in Creative Chat; generating media does not place or replace a layer. Each generation requires its own exact plan approval. Cloud and paid generation remain unavailable.</p>
       <div className={styles.actions}><button type="button" disabled={disabled || copyBusy || !!error} onClick={leave}>Return to original editor</button></div>
       {(copyBusy || disabled) && <p className={styles.muted}>Resolve unsaved edits, pending requests and recovery state before changing editor modes. Return to project only changes the visible workspace and preserves them.</p>}
     </details>}
     {error && <p role="alert" className={styles.error}>{error}</p>}
-    {session.mode === "original" ? <CompositionPanel projectId={projectId} workspaceActive={workspaceActive} disabled={disabled || !!error} onBusyChange={reportOriginal} onReadyChange={reportReady} /> : <FoundationCopyPanel projectId={projectId} projectName={projectName} workspaceActive={workspaceActive} onReturnToProject={onReturnToProject} disabled={disabled || !!error} compositionId={session.compositionId} onCompositionChange={chooseComposition} onBusyChange={reportCopy} />}
+    {session.mode === "original" ? <CompositionPanel projectId={projectId} workspaceActive={workspaceActive} disabled={disabled || !!error} onBusyChange={reportOriginal} onReadyChange={reportReady} /> : <FoundationCopyPanel projectId={projectId} projectName={projectName} workspaceActive={workspaceActive} onReturnToProject={onReturnToProject} disabled={disabled || !!error} compositionId={session.compositionId} onCompositionChange={chooseComposition} onBusyChange={reportCopy} onChatBusyChange={onChatBusyChange} />}
   </div>;
 }

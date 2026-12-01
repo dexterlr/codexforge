@@ -35,9 +35,12 @@ type Props = {
   projectId: string; compositionId: string; savedHead: SavedHead | null; startBlocked: boolean; startBlockedReason: string; onBlockingRecoveryChange: (blocked: boolean) => void;
   reviewActive?: boolean;
   onActivityChange?: (active: boolean) => void;
+  /** Image work is independent of an explicitly disabled renderer; native safety remains separate. */
+  onImageActivityChange?: (active: boolean) => void;
   hasUnsavedDraft?: boolean;
   onReviewRequested?: () => void;
   renderLayout?: (surfaces: { exportControls: ReactNode; outputReview: ReactNode; feedback: ReactNode }) => ReactNode;
+  request?: typeof fetch;
 };
 
 const pendingKey = (projectId: string) => `codexforge.studio.render.pending.v1.${projectId}`;
@@ -122,7 +125,7 @@ const failureMessages: Record<string, string> = {
 };
 const definitiveRejectionStatuses: Record<string, number> = { render_invalid_request: 400, render_revision_conflict: 409, render_not_ready: 422, render_busy: 409, render_job_not_cancelable: 409, renderer_disabled: 503 };
 class RenderResponseError extends Error {
-  constructor(message: string, readonly definitivelyRejected: boolean) { super(message); this.name = "RenderResponseError"; }
+  constructor(message: string, readonly definitivelyRejected: boolean, readonly rendererDisabled = false) { super(message); this.name = "RenderResponseError"; }
 }
 async function responseResult(response: Response, projectId: string, compositionId: string): Promise<RenderResult> {
   const value = await payload(response);
@@ -130,7 +133,7 @@ async function responseResult(response: Response, projectId: string, composition
     try {
       exact(value, "ok,error"); if (value.ok !== false) throw Error("The local render failure was not confirmed."); exact(value.error, "code,message"); boundedCopy(value.error.code, "render error code", 128); boundedCopy(value.error.message, "render error message", 1000);
       const code = value.error.code, definitivelyRejected = definitiveRejectionStatuses[code] === response.status;
-      throw new RenderResponseError(failureMessages[code] ?? "The local render request was rejected.", definitivelyRejected);
+      throw new RenderResponseError(failureMessages[code] ?? "The local render request was rejected.", definitivelyRejected, code === "renderer_disabled" && response.status === 503);
     } catch (cause) { if (cause instanceof RenderResponseError) throw cause; throw new RenderResponseError("The local render request was not confirmed.", false); }
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("The local render response is invalid.");
@@ -154,9 +157,10 @@ function canonicalOutputUrl(projectId: string, output: RenderOutput, disposition
 const exactDuration = (value: Rational | null) => value ? `${value.numerator} / ${value.denominator} seconds` : "invalid exact duration";
 const outputDuration = (frames: number) => frames % 25 === 0 ? `${frames / 25} seconds` : `${frames} / 25 seconds (${(frames / 25).toFixed(2)} s)`;
 
-export function SavedHeadRenderPanel({ projectId, compositionId, savedHead, startBlocked, startBlockedReason, onBlockingRecoveryChange, onActivityChange, reviewActive = true, hasUnsavedDraft = false, onReviewRequested, renderLayout }: Props) {
+export function SavedHeadRenderPanel({ projectId, compositionId, savedHead, startBlocked, startBlockedReason, onBlockingRecoveryChange, onActivityChange, onImageActivityChange, reviewActive = true, hasUnsavedDraft = false, onReviewRequested, renderLayout, request = fetch }: Props) {
   const [status, setStatus] = useState<RenderResult | null>(null), [pending, setPending] = useState<Pending | null>(null), [ready, setReady] = useState(false);
   const [working, setWorking] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [recoveryIssue, setRecoveryIssue] = useState(""), [openOutput, setOpenOutput] = useState("");
+  const [disabledRendererScope, setDisabledRendererScope] = useState<string | null>(null);
   const mounted = useRef(false), active = useRef<AbortController | null>(null), pendingRef = useRef<Pending | null>(null), pollCount = useRef(0);
   const outputVideo = useRef<HTMLVideoElement | null>(null);
   const outputScopeMatches = status?.projectId === projectId && status.compositionId === compositionId;
@@ -170,15 +174,17 @@ export function SavedHeadRenderPanel({ projectId, compositionId, savedHead, star
     return () => { element.pause(); element.removeAttribute("src"); element.load(); };
   }, [reviewActive, selectedOutputIdentity, selectedOutputUrl]);
   const savedHeadDigest = savedHead?.headDigest ?? "", savedWorkingCopyRevision = savedHead?.workingCopyRevision ?? 0, savedCompositionRevision = savedHead?.compositionRevision ?? 0;
+  const renderScope = JSON.stringify([projectId, compositionId, savedHeadDigest, savedWorkingCopyRevision, savedCompositionRevision]);
+  const rendererExplicitlyDisabled = disabledRendererScope === renderScope;
   const refresh = useCallback(async (automatic = false) => {
-    if (!compositionId || !savedHeadDigest || !savedWorkingCopyRevision || !savedCompositionRevision || active.current) return; const controller = new AbortController(); active.current = controller; setWorking(true); if (!automatic) { setError(""); setNotice(""); pollCount.current = 0; } const timer = window.setTimeout(() => controller.abort(), 20_000);
+    if (!compositionId || !savedHeadDigest || !savedWorkingCopyRevision || !savedCompositionRevision || active.current) return; const controller = new AbortController(); active.current = controller; setWorking(true); setDisabledRendererScope(null); if (!automatic) { setError(""); setNotice(""); pollCount.current = 0; } const timer = window.setTimeout(() => controller.abort(), 20_000);
     try {
-      const query = new URLSearchParams({ projectId, compositionId, headDigest: savedHeadDigest }); const response = await fetch(`${ENDPOINT}?${query}`, { credentials: "same-origin", cache: "no-store", redirect: "error", headers: HEADERS, signal: controller.signal }); const next = await responseResult(response, projectId, compositionId);
+      const query = new URLSearchParams({ projectId, compositionId, headDigest: savedHeadDigest }); const response = await request(`${ENDPOINT}?${query}`, { credentials: "same-origin", cache: "no-store", redirect: "error", headers: HEADERS, signal: controller.signal }); const next = await responseResult(response, projectId, compositionId);
       if (next.current.headDigest !== savedHeadDigest || next.current.revision !== savedWorkingCopyRevision || next.current.compositionRevision !== savedCompositionRevision) throw Error("The render status does not describe the loaded saved head. Reload the composition before exporting.");
       if (!mounted.current || controller.signal.aborted || active.current !== controller) return; setStatus(next); setError(""); if (!automatic) setNotice("Saved-head render readiness and job ownership refreshed. A stale recorded process may be reconciled to Interrupted; no render request was started or retried.");
-    } catch (cause) { if (mounted.current && active.current === controller) { setError(controller.signal.aborted ? "Stopped waiting for render status. No render was started, cancelled or retried." : cause instanceof Error ? cause.message : "Render status is unavailable."); if (automatic) pollCount.current = automaticPollLimit(7_500); } }
+    } catch (cause) { if (mounted.current && active.current === controller) { setDisabledRendererScope(!controller.signal.aborted && cause instanceof RenderResponseError && cause.rendererDisabled ? renderScope : null); setError(controller.signal.aborted ? "Stopped waiting for render status. No render was started, cancelled or retried." : cause instanceof Error ? cause.message : "Render status is unavailable."); if (automatic) pollCount.current = automaticPollLimit(7_500); } }
     finally { window.clearTimeout(timer); if (active.current === controller) { active.current = null; if (mounted.current) setWorking(false); } }
-  }, [compositionId, projectId, savedCompositionRevision, savedHeadDigest, savedWorkingCopyRevision]);
+  }, [compositionId, projectId, renderScope, request, savedCompositionRevision, savedHeadDigest, savedWorkingCopyRevision]);
   useEffect(() => {
     mounted.current = true; pendingRef.current = null; setPending(null); setRecoveryIssue(""); setReady(false);
     const timer = window.setTimeout(() => { try { const raw = sessionStorage.getItem(pendingKey(projectId)); if (raw) { const retained = parsePending(raw, projectId); pendingRef.current = retained; setPending(retained); } setReady(true); } catch { setRecoveryIssue("Saved render recovery data could not be read safely. Nothing was submitted automatically. Keep this tab and resolve browser session storage."); setReady(true); } }, 0);
@@ -189,15 +195,20 @@ export function SavedHeadRenderPanel({ projectId, compositionId, savedHead, star
   const activeJob = status?.jobs.find(job => job.state === "QUEUED" || job.state === "RUNNING") ?? null;
   const nativeStatusUnresolved = !!savedHead && (!status || !!error);
   useEffect(() => { onActivityChange?.(!ready || working || !!pending || !!recoveryIssue || !!activeJob || nativeStatusUnresolved); return () => onActivityChange?.(false); }, [ready, working, pending, recoveryIssue, activeJob, nativeStatusUnresolved, onActivityChange]);
+  // A disabled renderer is not proof that its historical ledger is empty. Keep
+  // the native/export guard above intact; only independently approved image work
+  // may proceed, and never over retained recovery or a known active render.
+  const imageStatusUnresolved = !!savedHead && !rendererExplicitlyDisabled && (!status || !!error || !outputScopeMatches || status.current.headDigest !== savedHeadDigest || status.current.revision !== savedWorkingCopyRevision || status.current.compositionRevision !== savedCompositionRevision);
+  useEffect(() => { onImageActivityChange?.(!ready || working || !!pending || !!recoveryIssue || !!activeJob || imageStatusUnresolved); return () => onImageActivityChange?.(false); }, [ready, working, pending, recoveryIssue, activeJob, imageStatusUnresolved, onImageActivityChange]);
   const automaticLimit = activeJob ? automaticPollLimit(activeJob.progress.total || status?.preset.expectedFrames || 750) : 0;
   useEffect(() => { if (!activeJob || !savedHead || pending || recoveryIssue || working || active.current || pollCount.current >= automaticLimit) return; const timer = window.setTimeout(() => { pollCount.current += 1; void refresh(true); }, POLL_MS); return () => window.clearTimeout(timer); }, [activeJob, automaticLimit, pending, recoveryIssue, refresh, savedHead, status, working]);
   useEffect(() => { if (!activeJob || pollCount.current < automaticLimit) return; setNotice("Automatic render checks reached their duration-aware bounded limit. The job was not cancelled; use Refresh render status when you are ready."); }, [activeJob, automaticLimit, status]);
   async function send(operation: Pending) {
     if (!ready || active.current || recoveryIssue || pendingRef.current && pendingRef.current !== operation) return;
     try { parsePending(JSON.stringify(operation), projectId); pendingRef.current = operation; setPending(operation); storePending(projectId, operation); onBlockingRecoveryChange(true); } catch { setRecoveryIssue("Browser storage could not retain the exact render request. Nothing was sent. Keep this tab open and resolve storage before continuing."); return; }
-    const controller = new AbortController(); active.current = controller; setWorking(true); setError(""); const timer = window.setTimeout(() => controller.abort(), 20_000); let refreshAfterRejection = false;
+    const controller = new AbortController(); active.current = controller; setWorking(true); setDisabledRendererScope(null); setError(""); const timer = window.setTimeout(() => controller.abort(), 20_000); let refreshAfterRejection = false;
     try {
-      const body = requestBody(JSON.parse(operation.body), projectId); const response = await fetch(ENDPOINT, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", headers: { ...HEADERS, "Content-Type": "application/json", "Idempotency-Key": operation.key }, body: operation.body, signal: controller.signal }); const next = await responseResult(response, projectId, body.compositionId);
+      const body = requestBody(JSON.parse(operation.body), projectId); const response = await request(ENDPOINT, { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", headers: { ...HEADERS, "Content-Type": "application/json", "Idempotency-Key": operation.key }, body: operation.body, signal: controller.signal }); const next = await responseResult(response, projectId, body.compositionId);
       if (body.operation === "START_RENDER" && !next.jobs.some(job => job.sourceHeadDigest === body.expectedHeadDigest && job.sourceRevision === body.expectedRevision && job.compositionRevision === body.expectedCompositionRevision)) throw Error("The render receipt does not identify the exact saved head that was requested.");
       if (body.operation === "CANCEL_RENDER" && !next.jobs.some(job => job.jobId === body.jobId && job.state === "CANCELLED")) throw Error("The cancel receipt does not confirm that exact render job as cancelled.");
       if (!mounted.current || controller.signal.aborted || active.current !== controller) return; clearPending(projectId); pendingRef.current = null; setPending(null); onBlockingRecoveryChange(false); setStatus(next); pollCount.current = 0; setNotice(body.operation === "START_RENDER" ? "The duration-aware local MP4 export was accepted for this exact saved head. Automatic status checks are bounded and never resubmit it." : "The exact queued or running render was confirmed cancelled. Existing completed outputs are unchanged.");
@@ -227,6 +238,7 @@ export function SavedHeadRenderPanel({ projectId, compositionId, savedHead, star
     {notice && !routineStatus && <p role="status" className={styles.muted}>{notice}</p>}{error && <p role="alert" className={styles.error}>{error}</p>}{recoveryIssue && <p role="alert" className={styles.error}>{recoveryIssue}</p>}
     {!ready && <p role="status">Checking exact render recovery data…</p>}
     {nativeStatusUnresolved && <p role="status" className={styles.warning}>Native Blender actions remain disabled while export job status is unresolved. Open Export / outputs and choose Refresh render status. This checks ownership without starting or retrying a render.</p>}
+    {rendererExplicitlyDisabled && <p role="status" className={styles.muted}>Local MP4 rendering is explicitly disabled. Independently approved image work can continue unless another request needs recovery. This does not verify or clear prior render jobs; native render-dependent actions remain blocked.</p>}
     {pending && <div className={styles.warning} aria-label="Unresolved exact render request"><strong>Exact render request retained</strong><p>Its outcome is not assumed and it was not retried automatically. Refreshing status never resubmits it; a stale recorded process may only be reconciled to Interrupted.</p><button type="button" disabled={working || !!recoveryIssue} onClick={() => void send(pending)}>Retry exact render request</button></div>}
   </section> : null;
   const exportControls = <section key="export-controls" className={styles.renderPanel} aria-label="Saved-head local export" aria-busy={working}>

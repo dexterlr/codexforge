@@ -1,0 +1,5 @@
+import styles from "../../../../app/animation-studio/studio.module.css";
+
+export function StudioExecutionBoundary({ hidden = false }: { hidden?: boolean }) {
+  return <section hidden={hidden} className={styles.boundary} aria-label="Execution boundary"><strong>Local operations require explicit approval.</strong> Creative Chat shows whether local image creation, reference-based revision and short image-to-video generation are configured. Each image or video needs its own exact plan approval. A configured local model can also propose a supported material-colour change. Saved working-copy compositions and configured native Blender sources use separate local-render readiness and Start controls. Configured, qualified Photoshop text-layer edits have their own exact review and approval; arbitrary PSD editing is not supported. Native edits, rendering and using a Take remain separate actions. Cloud and paid generation, arbitrary Adobe automation and Unreal execution remain unavailable.</section>;
+}

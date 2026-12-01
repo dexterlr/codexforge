@@ -1,5 +1,7 @@
 "use client";
-import { BlenderSourcePanel } from "./BlenderSourcePanel";
+import { BlenderSourcePanel, type StudioNativeChatContext } from "./BlenderSourcePanel";
+import { StudioConversationPanel } from "./StudioConversationPanel";
+import type { StudioChatEditReceipt, StudioChatImageReference } from "../studio-chat-contract";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { setAudioLayerV2Timing, splitLayerV2Time, trimLayerV2Time, validateCompositionV2 } from "../editorial-v2-contract";
@@ -51,7 +53,7 @@ type View = Summary & { composition: CompositionV2; takes: ReturnType<typeof val
 type Pending = { projectId: string; key: string; body: string };
 type Draft = { projectId: string; compositionId: string; layerId: string; view: View; values: Values };
 type DurationDraft = { projectId: string; compositionId: string; view: View; duration: TimeText };
-type Props = { workspaceActive?: boolean; projectName?: string; onReturnToProject?: () => void; projectId: string; disabled: boolean; compositionId: string; onCompositionChange: (id: string) => void; onBusyChange: (busy: boolean) => void };
+type Props = { workspaceActive?: boolean; projectName?: string; onReturnToProject?: () => void; projectId: string; disabled: boolean; compositionId: string; onCompositionChange: (id: string) => void; onBusyChange: (busy: boolean) => void; onChatBusyChange?: (busy: boolean) => void };
 type TimelineAuthority = { headDigest: string; revision: number; compositionRevision: number };
 type TextLayer = LayerV2 & { type: "TEXT"; text: TextSettings };
 type AudioLayer = LayerV2 & { type: "AUDIO"; audio: AudioSettings };
@@ -308,9 +310,9 @@ function replacementUnavailability(layer: LayerV2 | undefined, take: TakeCatalog
   return null;
 }
 
-export function FoundationCopyPanel({ projectId, disabled, compositionId, onCompositionChange, onBusyChange, workspaceActive = true, projectName, onReturnToProject }: Props) {
+export function FoundationCopyPanel({ projectId, disabled, compositionId, onCompositionChange, onBusyChange, workspaceActive = true, projectName, onReturnToProject, onChatBusyChange }: Props) {
   const [viewerMode, setViewerMode] = useState<"working" | "output">("working");
-  const [sidePanel, setSidePanel] = useState<"inspector" | "export">("inspector");
+  const [sidePanel, setSidePanel] = useState<"inspector" | "export" | "chat">("inspector");
   const [catalogueOpen, setCatalogueOpen] = useState(false), [precisionOpen, setPrecisionOpen] = useState(false);
   const [source, setSource] = useState<Source | null>(null), [view, setView] = useState<View | null>(null), [layerId, setLayerId] = useState("");
   const [values, setValues] = useState<Values | null>(null), [dirty, setDirty] = useState(false), [working, setWorking] = useState(false), [ready, setReady] = useState(false);
@@ -319,14 +321,29 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [consent, setConsent] = useState(false), [gestureActive, setGestureActive] = useState(false);
   const [renderRecoveryBlocked, setRenderRecoveryBlocked] = useState(false);
   const [nativeBusy, setNativeBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false), [chatContext, setChatContext] = useState<StudioNativeChatContext | null>(null);
+  const reportChatBusy = useCallback((value: boolean) => { setChatBusy(value); onChatBusyChange?.(value); }, [onChatBusyChange]);
+  const [chatImage, setChatImage] = useState<{ projectId: string; shotId: string; image: StudioChatImageReference } | null>(null);
+  const [chatRefreshToken, setChatRefreshToken] = useState(0), [chatOpenToken, setChatOpenToken] = useState(0);
+  const [chatCompletedSource,setChatCompletedSource]=useState<{assetId:string;version:number;token:number}|null>(null);
+  const [chatEditorialReceipt, setChatEditorialReceipt] = useState<StudioChatEditReceipt | null>(null);
+  const nativeDetails = useRef<HTMLDetailsElement | null>(null);
+  const receiveChatContext = useCallback((context:StudioNativeChatContext) => setChatContext(previous => JSON.stringify(previous) === JSON.stringify(context) ? previous : context), []);
+  const refreshNativeForChat = useCallback((completedSource?:{assetId:string;version:number}) => {setChatRefreshToken(value => value + 1);if(completedSource)setChatCompletedSource(previous=>({...completedSource,token:(previous?.token??0)+1}));}, []);
+  // Queue only a verified receipt. The effect below waits for chat and local
+  // drafts to settle before reading the canonical editor; it never applies data
+  // from assistant prose or mutates a timeline optimistically.
+  const receiveChatEditorialReceipt = useCallback((receipt: StudioChatEditReceipt) => setChatEditorialReceipt(previous => previous && previous.currentRevision > receipt.currentRevision ? previous : receipt), []);
+  const openChatSource = useCallback(() => { setCatalogueOpen(true); if(nativeDetails.current)nativeDetails.current.open=true;setChatOpenToken(value=>value+1); }, []);
   const [renderActivity, setRenderActivity] = useState(false);
+  const [imageRenderActivity, setImageRenderActivity] = useState(true);
   const [trimPreferredEdge, setTrimPreferredEdge] = useState<LayerTrimEdge>("IN");
   const [insertValues, setInsertValues] = useState<InsertValues>(() => newInsertValues());
   const [replacementChoice, setReplacementChoice] = useState<{ layerId: string; headDigest: string; takeId: string } | null>(null);
   const mounted = useRef(false), active = useRef<AbortController | null>(null), pendingRef = useRef<Pending | null>(null), draftRef = useRef<Draft | null>(null), dirtyRef = useRef(false), durationDraftRef = useRef<DurationDraft | null>(null), durationDirtyRef = useRef(false);
   const loadButton = useRef<HTMLButtonElement | null>(null), sourceSummary = useRef<HTMLElement | null>(null), trimPointInput = useRef<HTMLInputElement | null>(null), focusLoadAfterCommit = useRef(false), focusTrimAfterProposal = useRef(false);
   const unsaved = dirty || durationDirty;
-  const busy = !ready || working || unsaved || pending !== null || !!recoveryIssue || gestureActive || renderRecoveryBlocked || nativeBusy;
+  const busy = !ready || working || unsaved || pending !== null || !!recoveryIssue || gestureActive || renderRecoveryBlocked || nativeBusy || chatBusy;
   const refresh = useCallback(async () => {
     if (active.current) return; const controller = new AbortController(); active.current = controller; setWorking(true); setError(""); const timer = window.setTimeout(() => controller.abort(), 20_000);
     try {
@@ -369,7 +386,7 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
   useEffect(() => { if (!unsaved && !pending && !recoveryIssue && !renderRecoveryBlocked) return; const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; }; window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn); }, [unsaved, pending, recoveryIssue, renderRecoveryBlocked]);
   const locked = disabled || !ready || working || pending !== null || !!recoveryIssue || unavailable || renderRecoveryBlocked;
-  const controlsLocked = locked || gestureActive || nativeBusy;
+  const controlsLocked = locked || gestureActive || nativeBusy || chatBusy;
   useEffect(() => {
     if (!focusLoadAfterCommit.current || locked || view || !compositionId || source?.workingCopy.state !== "READY" || !loadButton.current) return;
     // History navigation removes the focused Undo/Redo button. Defer the handoff
@@ -430,6 +447,7 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
   const undoHelpId = `working-copy-undo-help-${projectId}`;
   const redoHelpId = `working-copy-redo-help-${projectId}`;
   const renderStartBlockReason = unsaved ? "Save or discard the current local edit before preparing an export. Unsaved values never enter a render."
+    : chatBusy ? "Resolve the active creative conversation or its unconfirmed operation before preparing an export."
     : nativeBusy ? "Resolve the active native Blender preview or retained native request before preparing an export."
     : pending ? "Resolve the retained editorial request before preparing an export."
       : gestureActive ? "Finish or cancel the active timeline gesture before preparing an export."
@@ -448,19 +466,33 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
     return () => window.clearTimeout(timer);
   }, [layerId, trimming]);
   function choose(id: string) { if (controlsLocked || unsaved) return; try { if (id !== "" && !source?.compositions.some(c => c.compositionId === id)) throw Error("Unknown composition selection."); onCompositionChange(id); setView(null); setValues(null); setDurationValues(null); setLayerId(""); setTrimPreferredEdge("IN"); setInsertValues(newInsertValues()); setError(""); } catch { setRecoveryIssue("Composition selection could not be retained. No edit or save has been submitted."); } }
-  async function loadComposition() {
+  const loadComposition = useCallback(async (chatReceipt?: StudioChatEditReceipt) => {
     if (controlsLocked || dirtyRef.current || durationDirtyRef.current || !compositionId || source?.workingCopy.state !== "READY" || active.current) return;
     const controller = new AbortController(); active.current = controller; setWorking(true); setError(""); const timer = window.setTimeout(() => controller.abort(), 20_000);
     try {
       const response = await fetch(`${ENDPOINT}?${new URLSearchParams({ projectId, compositionId })}`, { credentials: "same-origin", cache: "no-store", headers: HEADERS, signal: controller.signal }); const next = viewResult(await responseResult(response), projectId, compositionId);
       if (!mounted.current || controller.signal.aborted) return;
+      if (chatReceipt && (chatReceipt.compositionId !== compositionId || next.revision < chatReceipt.currentRevision)) throw Error("The saved editor did not confirm the recorded chat revision. Nothing was replaced; read saved status again explicitly.");
       // The first successful load closes Source status; keep keyboard focus on
       // its visible summary instead of leaving it inside the closed disclosure.
       if (!view) sourceSummary.current?.focus({ preventScroll: true });
-      setGestureActive(false); setView(next); setLayerId(""); setValues(null); setDurationValues({ numerator: String(next.composition.duration.numerator), denominator: String(next.composition.duration.denominator) }); setTrimPreferredEdge("IN"); setInsertValues(newInsertValues(next.composition.duration)); setNotice("Only the selected composition and its direct references were loaded. Media remains unchecked; nested compositions were not loaded.");
+      const retainedLayer = chatReceipt ? next.composition.layers.find(layer => layer.layerId === layerId) : null;
+      setGestureActive(false); setView(next); setLayerId(retainedLayer?.layerId ?? ""); setValues(retainedLayer ? layerValues(retainedLayer) : null); setDurationValues({ numerator: String(next.composition.duration.numerator), denominator: String(next.composition.duration.denominator) }); setTrimPreferredEdge("IN"); setInsertValues(newInsertValues(next.composition.duration));
+      setSource(previous => previous ? { ...previous, workingCopy: { state: "READY", revision: next.revision, headDigest: next.headDigest } } : previous);
+      setNotice(chatReceipt ? `Canonical editor reloaded at revision ${next.revision} after the recorded chat edit. Existing exports were not changed. Undo/Redo remain the editor's existing controls.` : "Only the selected composition and its direct references were loaded. Media remains unchecked; nested compositions were not loaded.");
     } catch (cause) { if (mounted.current) { setUnavailable(true); setError(controller.signal.aborted ? "Stopped waiting for the selected composition. No instructions were replaced and no save was retried." : cause instanceof Error ? cause.message : "Selected composition is unavailable."); } }
     finally { window.clearTimeout(timer); if (active.current === controller) { active.current = null; if (mounted.current) setWorking(false); } }
-  }
+  }, [compositionId, controlsLocked, layerId, projectId, source?.workingCopy.state, view]);
+  useEffect(() => {
+    if (!chatEditorialReceipt || controlsLocked || unsaved || imageRenderActivity || nativeBusy || chatBusy || active.current) return;
+    const receipt = chatEditorialReceipt;
+    const timer = window.setTimeout(() => {
+      if (dirtyRef.current || durationDirtyRef.current || pendingRef.current || active.current) return;
+      setChatEditorialReceipt(null);
+      if (receipt.compositionId === compositionId && (!view || receipt.currentRevision > view.revision)) void loadComposition(receipt);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [chatEditorialReceipt, chatBusy, compositionId, controlsLocked, imageRenderActivity, loadComposition, nativeBusy, unsaved, view]);
   function chooseLayer(id: string) { if (controlsLocked || unsaved || !view) return; const layer = view.composition.layers.find(item => item.layerId === id); setCatalogueOpen(false); setSidePanel("inspector"); setLayerId(id); setReplacementChoice(null); setValues(layer ? layerValues(layer) : null); setTrimPreferredEdge("IN"); }
   function retainDraft(layer: LayerV2, next: Values): boolean {
     if (locked || durationDirtyRef.current || !view || layer.locked || !view.composition.layers.some(candidate => candidate.layerId === layer.layerId)) return false;
@@ -570,6 +602,18 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
     const item = compatibleTakes.find(candidate => candidate.takeId === takeId) ?? null;
     const duration = item?.duration && editorialCompareTime(item.duration, view.composition.duration) < 0 ? item.duration : view.composition.duration;
     setInsertValues(current => ({ ...current, takeId, duration: timeText(duration), sourceOffset: { numerator: "0", denominator: "1" } }));
+  }
+  async function selectChatImageTake(takeId: string, qualifiedDuration?: EditorialRational) {
+    if (controlsLocked || unsaved || imageRenderActivity || !view) return;
+    await refresh();
+    // Take admission advances the editorial head. Reload that saved head before
+    // offering the existing insertion controls; never submit their old revision.
+    await loadComposition();
+    if (!mounted.current) return;
+    const duration = qualifiedDuration && editorialCompareTime(qualifiedDuration, view.composition.duration) < 0 ? qualifiedDuration : view.composition.duration;
+    setInsertValues(current => ({ ...current, kind: "TAKE", takeId, duration: timeText(duration), sourceOffset: { numerator: "0", denominator: "1" } }));
+    setCatalogueOpen(true); setSidePanel("inspector");
+    setNotice(`The saved ${qualifiedDuration ? "video" : "image"} Take is selected in the existing layer-insertion controls. Review timing and explicitly insert the layer; no composition change was made yet.`);
   }
   function chooseInsertAudio(audioKey: string) {
     if (controlsLocked || unsaved || !view) return;
@@ -732,6 +776,7 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
         <button type="button" aria-pressed={catalogueOpen} aria-controls="studio-media-catalogue" onClick={() => setCatalogueOpen(value => !value)}>Media</button>
         <button type="button" aria-pressed={sidePanel === "inspector" && !catalogueOpen} aria-controls="studio-layer-inspector" onClick={() => { setCatalogueOpen(false); setSidePanel("inspector"); }}>Inspector</button>
         <button type="button" aria-pressed={sidePanel === "export" && !catalogueOpen} onClick={() => { setCatalogueOpen(false); setSidePanel("export"); }}>Export / outputs</button>
+        <button type="button" aria-pressed={sidePanel === "chat" && !catalogueOpen} aria-controls="studio-creative-chat" onClick={() => { setCatalogueOpen(false); setSidePanel("chat"); }}>Creative chat</button>
       </div>
       {view && <div className={workspaceStyles.saveBar}>      <div className={styles.actions} aria-label="Working-copy edit history">
         <button type="button" aria-label={view.history.undo.label} aria-describedby={undoHelpId} disabled={controlsLocked || unsaved || !view.history.undo.available} onClick={() => navigateHistory(view.history.undo)}>Undo</button>
@@ -766,10 +811,10 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
       <span>{viewerMode === "working" ? "Saved-only · approximate · no synchronized audio" : "Immutable completed output · no automatic render or autoplay"}</span>
     </div>
     </div>
-    <div className={workspaceStyles.grid} data-catalogue-open={catalogueOpen}>
+    <div className={workspaceStyles.grid} data-catalogue-open={catalogueOpen} data-chat-open={sidePanel === "chat"}>
       <aside id="studio-media-catalogue" className={workspaceStyles.catalogue} hidden={!catalogueOpen} aria-label="Media and Take catalogue">
         <h4>Media & Takes</h4><p className={styles.muted}>Saved sources. Adding a layer is an explicit edit; selecting a panel is not.</p>
-        {view?.composition.shotId && <details><summary>Native Blender source → local preview → Take</summary><BlenderSourcePanel projectId={projectId} shotId={view.composition.shotId} compositionId={view.composition.compositionId} revision={view.revision} headDigest={view.headDigest} disabled={locked || gestureActive || unsaved || renderActivity} onBusyChange={setNativeBusy} onTakeUsed={() => { setView(null); setNotice("Native render admitted as an alternative Take. Reload this composition, then use Add a layer to place it with Undo/Redo."); void refresh(); }} /></details>}
+        {view?.composition.shotId && <details ref={nativeDetails}><summary>Native Blender source → local preview → Take</summary><BlenderSourcePanel projectId={projectId} shotId={view.composition.shotId} compositionId={view.composition.compositionId} revision={view.revision} headDigest={view.headDigest} disabled={locked || gestureActive || unsaved || renderActivity || chatBusy} onBusyChange={setNativeBusy} onChatContext={receiveChatContext} chatRefreshToken={chatRefreshToken} chatOpenToken={chatOpenToken} chatCompletedSource={chatCompletedSource} onTakeUsed={() => { setView(null); setNotice("Native render admitted as an alternative Take. Reload this composition, then use Add a layer to place it with Undo/Redo."); void refresh(); }} /></details>}
         <ul className={styles.takeList}>{source?.takeCatalogue.map(item => <li key={item.takeId}><strong>{item.name}</strong><span>{item.sourceLabel}</span><span>{item.eligibility === "READY" ? "Ready" : item.reason ?? "Unavailable"} · {libraryLabel(item.library)}</span><details><summary>Source details</summary><span className={styles.hash}>{item.takeId}</span><span>{item.duration ? exactTime(item.duration) : "No timed source"}</span></details></li>)}{source?.audioCatalogue.map(item => <li key={`${item.assetId}:${item.version}`}><strong>{item.sourceLabel}</strong><span>Qualified WAV · {libraryLabel(item.library)}</span><details><summary>Source details</summary><span className={styles.hash}>{item.assetId} v{item.version}</span><span>{exactTime(item.duration)}</span></details></li>)}</ul>
         {view && <><details><summary>Add a layer</summary>      <fieldset disabled={controlsLocked || unsaved} className={styles.fields} aria-describedby={insertHelpId}>
         <legend>Add one layer from saved sources</legend>
@@ -819,6 +864,16 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
         <section className={workspaceStyles.centre} aria-label="Working-copy preview" hidden={viewerMode !== "working"}>{workingPreview}</section>
         <section className={workspaceStyles.timeline} aria-label="Editing timeline">{timeline}</section>
       </>} /> : <section className={workspaceStyles.centre} hidden={viewerMode !== "working"}><p>Load the selected saved composition to view its layers and timeline. No preview media loads automatically.</p></section>}
+      <aside id="studio-creative-chat" className={workspaceStyles.chatPanel} aria-label="Project creative conversation" hidden={sidePanel !== "chat"}>
+        {workspaceActive && view?.composition.shotId ? <StudioConversationPanel key={`${projectId}:${view.composition.shotId}`} projectId={projectId} shotId={view.composition.shotId} projectName={projectName ?? "Local project"}
+          selection={{compositionId:view.composition.compositionId,layerId:selectedLayer?.layerId??null,editorial:{expectedRevision:view.revision,expectedCompositionRevision:view.composition.revision},material:chatContext?.projectId===projectId&&chatContext.shotId===view.composition.shotId?chatContext.material:null,...(chatImage?.projectId===projectId&&chatImage.shotId===view.composition.shotId?{image:chatImage.image}:{})}}
+          sourceName={chatContext?.projectId===projectId?chatContext.sourceName:null} materialName={chatContext?.projectId===projectId?chatContext.materialName:null} layerName={selectedLayer?.name??null} layerType={selectedLayer?.type??null}
+          disabledReason={locked||gestureActive||unsaved||imageRenderActivity||nativeBusy?"Resolve the current editor, native operation or export activity before another chat action.":null}
+          nativeActionDisabledReason={renderActivity?"Native edits remain blocked until render status is verified. A disabled renderer does not clear prior render jobs.":null}
+          onBusyChange={reportChatBusy} onCanonicalStateChanged={refreshNativeForChat} onEditorialStateChanged={receiveChatEditorialReceipt} onChooseSource={openChatSource}
+          onSelectImage={image=>setChatImage(image?{projectId,shotId:view.composition.shotId!,image}:null)} onUseImage={takeId=>void selectChatImageTake(takeId)} onUseVideo={(takeId,duration)=>void selectChatImageTake(takeId,duration)}/>
+          : <p>Load a saved shot composition to open its project-aware conversation. Nothing is generated automatically.</p>}
+      </aside>
       <aside id="studio-layer-inspector" className={workspaceStyles.layerInspector} aria-label="Selected layer inspector" hidden={sidePanel !== "inspector"}>
         <h4>Inspector</h4>
         {view ? <>      {gestureActive && <p role="status" className={styles.warning}>Timeline gesture in progress. Release to create a local proposal, or cancel it; conflicting controls are temporarily unavailable.</p>}
@@ -890,7 +945,7 @@ export function FoundationCopyPanel({ projectId, disabled, compositionId, onComp
 </details>}
         </> : <p>Load a composition, then select a layer.</p>}
       </aside>
-      <SavedHeadRenderPanel projectId={projectId} compositionId={compositionId} savedHead={view ? { headDigest: view.headDigest, workingCopyRevision: view.revision, compositionRevision: view.composition.revision } : null} startBlocked={!!renderStartBlockReason} startBlockedReason={renderStartBlockReason} onBlockingRecoveryChange={setRenderRecoveryBlocked} onActivityChange={setRenderActivity} reviewActive={workspaceActive && viewerMode === "output"} hasUnsavedDraft={unsaved} onReviewRequested={() => setViewerMode("output")} renderLayout={({ exportControls, outputReview, feedback }) => <>
+      <SavedHeadRenderPanel projectId={projectId} compositionId={compositionId} savedHead={view ? { headDigest: view.headDigest, workingCopyRevision: view.revision, compositionRevision: view.composition.revision } : null} startBlocked={!!renderStartBlockReason} startBlockedReason={renderStartBlockReason} onBlockingRecoveryChange={setRenderRecoveryBlocked} onActivityChange={setRenderActivity} onImageActivityChange={setImageRenderActivity} reviewActive={workspaceActive && viewerMode === "output"} hasUnsavedDraft={unsaved} onReviewRequested={() => setViewerMode("output")} renderLayout={({ exportControls, outputReview, feedback }) => <>
         {feedback && <div className={workspaceStyles.renderFeedback}>{feedback}</div>}
         <aside className={workspaceStyles.exportPanel} aria-label="Export and completed outputs" hidden={sidePanel !== "export"}>{exportControls}</aside>
         <section className={workspaceStyles.centre} aria-label="Completed rendered output" hidden={viewerMode !== "output"}>{outputReview}</section>

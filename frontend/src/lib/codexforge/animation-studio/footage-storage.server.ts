@@ -37,12 +37,17 @@ const corrupt = (): never => { throw new StudioFootageStorageError("CORRUPT_FOOT
 const sha = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 const validLength = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= STUDIO_FOOTAGE_MAX_BYTES && value <= CHUNK_BYTES * MAX_CHUNKS;
 
-/** Only canonical VIDEO/AUDIO assets or managed native-version indexes are
- * accepted. Native versions reuse this qualified byte store; an index is not a .blend. */
+/** Canonical media assets or managed native-version indexes only. IMAGE assets
+ * reuse bounded byte chunks, never VIDEO metadata or a fabricated conversion. */
 function assetSegments(assetPath: string, expectedHash: string): string[] {
+  const original = typeof assetPath === "string" && /^studio\/projects\/(project_[a-z0-9]+(?:_[a-z0-9]+)*)\/generation\/reference-originals\/([a-f0-9]{64})\.png\.json$/u.exec(assetPath);
+  if (original && original[1].length <= 128 && original[2] === expectedHash) return assetPath.split("/");
+  const photoshopNative = typeof assetPath === "string" && /^studio\/projects\/(project_[a-z0-9]+(?:_[a-z0-9]+)*)\/generation\/native-photoshop\/([a-f0-9]{64})\.psd\.json$/u.exec(assetPath);
+  if (photoshopNative && typeof expectedHash === "string" && HASH.test(expectedHash) && photoshopNative[1].length <= 128 && photoshopNative[2] === expectedHash) return assetPath.split("/");
   const native = typeof assetPath === "string" && /^studio\/projects\/(project_[a-z0-9]+(?:_[a-z0-9]+)*)\/blender\/native-versions\/([a-f0-9]{64})\.blend\.json$/u.exec(assetPath);
   if (native && typeof expectedHash === "string" && HASH.test(expectedHash) && native[1].length <= 128 && native[2] === expectedHash) return assetPath.split("/");
-  const match = typeof assetPath === "string" && /^studio\/projects\/(project_[a-z0-9]+(?:_[a-z0-9]+)*)\/(?:renders|assets\/audio)\/(asset_[a-z0-9]+(?:_[a-z0-9]+)*)\/v([1-9]\d*)\/([a-f0-9]{64})\.bin$/u.exec(assetPath);
+  const image = typeof assetPath === "string" && /^studio\/projects\/(project_[a-z0-9]+(?:_[a-z0-9]+)*)\/generation\/(asset_(?:image|photoshop_preview)_[a-f0-9]{24})\/v([1-9]\d*)\/([a-f0-9]{64})\.bin$/u.exec(assetPath);
+  const match = image || typeof assetPath === "string" && /^studio\/projects\/(project_[a-z0-9]+(?:_[a-z0-9]+)*)\/(?:renders|assets\/audio)\/(asset_[a-z0-9]+(?:_[a-z0-9]+)*)\/v([1-9]\d*)\/([a-f0-9]{64})\.bin$/u.exec(assetPath);
   if (!match || typeof expectedHash !== "string" || !HASH.test(expectedHash) || match[4] !== expectedHash || match[1].length > 128 || match[2].length > 128 || !Number.isSafeInteger(Number(match[3]))) {
     throw new StudioFootageStorageError("INVALID_FOOTAGE_PATH", "Imported media requires an exact canonical video or audio asset path and content hash.");
   }

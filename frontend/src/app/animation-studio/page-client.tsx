@@ -8,7 +8,25 @@ import type { ExternalExecutionPolicy, RoutingResult, ShotManifest, StudioProjec
 import type { StudioSnapshot } from "@/lib/codexforge/animation-studio/store.server";
 import { FootageImportPanel } from "@/lib/codexforge/animation-studio/components/FootageImportPanel";
 import { EditorialWorkspacePanel } from "@/lib/codexforge/animation-studio/components/EditorialWorkspacePanel";
+import { StudioExecutionBoundary } from "@/lib/codexforge/animation-studio/components/StudioExecutionBoundary";
+import { ProductionPlanPanel } from "@/lib/codexforge/animation-studio/components/ProductionPlanPanel";
+import { StudioConversationPanel } from "@/lib/codexforge/animation-studio/components/StudioConversationPanel";
+import { PhotoshopSourcePanel } from "@/lib/codexforge/animation-studio/components/PhotoshopSourcePanel";
 import styles from "./studio.module.css";
+
+/** Same-page navigation only. The destination panels own every read, save and approval. */
+function ProjectPlanningGuide({ projectId, sceneTarget }: { projectId: string; sceneTarget?: string }) {
+  return <nav aria-label="Plan a scene from a script">
+    <h2>Plan a scene from a script</h2>
+    <ol>
+      <li><a href={`#production-plan-${projectId}-source-editor`}>Add or review your script</a> — choose a text file or paste it, then save it.</li>
+      <li><a href={`#source-layout-${projectId}-heading`}>Review the scene boundaries</a> — open the source layout and check the headings, actions and speakers. The numbered text chunks are not scenes.</li>
+      {sceneTarget && <li><a href={`#${sceneTarget}`}>Plan one reviewed scene</a> — refresh the conversation after saving the layout, then choose a scene. Review its proposed shots and assets before approving the plan.</li>}
+    </ol>
+    <p>This plans one scene, not a whole trailer. An approved plan is not footage and does not start generation.</p>
+    <details><summary>Where does a character reference go?</summary><p>In Editing workspace, open the source-bound working copy and its Creative chat. When available, use “Reference image — choose or import”. A reference helps describe the look; it is not a finished shot.</p></details>
+  </nav>;
+}
 
 type DryRun = { shotId: string; shotRevision: number; projectRevision: number; route: RoutingResult; executionAllowed: false; capabilityObservations: []; providerRequests: 0; jobsCreated: 0 };
 type Result = { projects: StudioProject[]; snapshot: StudioSnapshot | null; executionPolicy: ExternalExecutionPolicy; dryRun?: DryRun };
@@ -34,6 +52,9 @@ export default function AnimationStudioPageClient() {
   const [busy, setBusy] = useState(false);
   const [footageBusy, setFootageBusy] = useState(false);
   const [compositionBusy, setCompositionBusy] = useState(false);
+  const [planningBusy, setPlanningBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [photoshopBusy, setPhotoshopBusy] = useState(false);
   const [workspaceView, setWorkspaceView] = useState<"project" | "editing">("project");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -43,12 +64,20 @@ export default function AnimationStudioPageClient() {
   const inFlight = useRef(false);
   const footageActive = useRef(false);
   const compositionActive = useRef(false);
+  const planningActive = useRef(false);
+  const chatActive = useRef(false);
+  const photoshopActive = useRef(false);
   const projectViewButton = useRef<HTMLButtonElement>(null);
   const dirty = projectDirty || shotDirty;
   const snapshot = result?.snapshot ?? null;
   const updateFootageBusy = useCallback((next: boolean) => { footageActive.current = next; setFootageBusy(next); }, []);
   const updateCompositionBusy = useCallback((next: boolean) => { compositionActive.current = next; setCompositionBusy(next); }, []);
+  const updatePlanningBusy = useCallback((next: boolean) => { planningActive.current = next; setPlanningBusy(next); }, []);
+  const updateChatBusy = useCallback((next: boolean) => { chatActive.current = next; setChatBusy(next); }, []);
+  const updatePhotoshopBusy = useCallback((next: boolean) => { photoshopActive.current = next; setPhotoshopBusy(next); }, []);
+  const noCanonicalChange = useCallback(() => { /* Planning review does not alter project media or the timeline. */ }, []);
   const returnToProject = useCallback(() => {
+    if (chatActive.current || photoshopActive.current) return;
     setWorkspaceView("project");
     window.setTimeout(() => projectViewButton.current?.focus(), 0);
   }, []);
@@ -68,19 +97,26 @@ export default function AnimationStudioPageClient() {
     if (next.dryRun !== undefined) setDryRun(next.dryRun);
   }, []);
 
-  const request = useCallback(async (projectId?: string, operation?: Operation, listOnly = false) => {
-    if (inFlight.current || footageActive.current || compositionActive.current) return;
+  const request = useCallback(async (projectId?: string, operation?: Operation, listOnly = false, rememberedSelection = false) => {
+    if (inFlight.current || footageActive.current || compositionActive.current || planningActive.current || chatActive.current || photoshopActive.current) return;
     inFlight.current = true;
     setBusy(true); setError(""); setNotice("");
     const controller = new AbortController(); active.current = controller;
     const timeout = window.setTimeout(() => controller.abort(), 20_000);
     try {
-      const response = await fetch(`${ENDPOINT}${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`, {
+      let response = await fetch(`${ENDPOINT}${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`, {
         method: operation ? "POST" : "GET", cache: "no-store", credentials: "same-origin", signal: controller.signal,
         headers: operation ? { ...headers, "Content-Type": "application/json", "Idempotency-Key": operation.key } : headers,
         ...(operation ? { body: JSON.stringify(operation.body) } : {}),
       });
-      const payload = await response.json();
+      let payload = await response.json();
+      const missingRemembered = rememberedSelection && !!projectId && !operation && response.status === 404 && payload?.ok === false && payload.error?.code === "not_found";
+      if (missingRemembered) {
+        // A preference is not a pending operation. Read the list once, within
+        // the same deadline; never clear the preference or replay a save.
+        response = await fetch(ENDPOINT, { method: "GET", cache: "no-store", credentials: "same-origin", headers, signal: controller.signal });
+        payload = await response.json();
+      }
       if (!payload || typeof payload.ok !== "boolean") throw new Error("The local service returned an unreadable response. No result has been assumed.");
       if (!response.ok || !payload.ok) {
         // A structured rejection is conclusive; an interrupted/invalid response retains the exact retry token.
@@ -90,9 +126,10 @@ export default function AnimationStudioPageClient() {
       const next = payload.result as Result;
       if (!next || !Array.isArray(next.projects) || !next.executionPolicy || !("snapshot" in next)) throw new Error("The local service returned an incomplete result. No save has been assumed.");
       if (operation) { sessionStorage.removeItem(PENDING_KEY); setPending(null); }
-      if (listOnly) setResult(previous => previous ? { ...previous, projects: next.projects, executionPolicy: next.executionPolicy } : next);
+      if (missingRemembered && next.snapshot !== null) throw new Error("The project list did not return an unselected workspace. No project was opened.");
+      if (listOnly || missingRemembered) setResult(previous => previous ? { ...previous, projects: next.projects, executionPolicy: next.executionPolicy } : next);
       else install(next, operation?.reset ?? "all");
-      setNotice(operation ? operation.body.action === "dry-run" ? "Planning check complete. No generation or rendering was executed." : "Saved to this local development workspace." : listOnly ? "Project list refreshed. Your open edits were preserved." : "Loaded the saved local project.");
+      setNotice(missingRemembered ? "Your last-opened project is not in this workspace. Choose a project from the list or create one here." : operation ? operation.body.action === "dry-run" ? "Planning check complete. No generation or rendering was executed." : "Saved to this local development workspace." : listOnly ? "Project list refreshed. Your open edits were preserved." : "Loaded the saved local project.");
       if (operation?.body.action === "create") { setNewTitle(""); setNewDescription(""); setNewDuration(50); }
     } catch (cause) {
       setError(controller.signal.aborted ? operation ? "Stopped waiting for the save. It may already have reached the server. Retry the exact request below to recover safely; no automatic retry will occur." : "Loading was cancelled or took too long. Try again when the local service is ready." : cause instanceof Error ? cause.message : "The local request failed. Your edits have not been discarded.");
@@ -102,7 +139,7 @@ export default function AnimationStudioPageClient() {
   useEffect(() => {
     // A deferred initial read survives React's development setup/cleanup replay without stranding an aborted request.
     const startup = window.setTimeout(() => {
-    let selected: string | undefined;
+    let selected: string | undefined, rememberedSelection = false;
     try {
       const raw = sessionStorage.getItem(PENDING_KEY);
       if (raw) {
@@ -112,17 +149,21 @@ export default function AnimationStudioPageClient() {
         }
       }
       selected ??= localStorage.getItem(SELECTED_KEY) ?? undefined;
+      rememberedSelection = !raw && !!selected;
     } catch { /* A browser storage failure never creates a server project or runs a saved command. */ }
-    void request(selected);
+    void request(selected, undefined, false, rememberedSelection);
     }, 0);
     return () => { window.clearTimeout(startup); active.current?.abort(); };
   }, [request]);
 
   useEffect(() => {
-    const prevent = (event: BeforeUnloadEvent) => { if (dirty || pending || footageBusy || compositionBusy || newTitle || newDescription) { event.preventDefault(); event.returnValue = ""; } };
+    const prevent = (event: BeforeUnloadEvent) => { if (dirty || pending || footageBusy || compositionBusy || planningBusy || chatBusy || photoshopBusy || newTitle || newDescription) { event.preventDefault(); event.returnValue = ""; } };
     const navigate = (event: MouseEvent) => {
-      if (!(dirty || pending || footageBusy || compositionBusy || newTitle || newDescription) || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      if (!(dirty || pending || footageBusy || compositionBusy || planningBusy || chatBusy || photoshopBusy || newTitle || newDescription) || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      const fragment = link?.getAttribute("href");
+      if (link && fragment && /^#[\w-]+$/u.test(fragment) && link instanceof HTMLAnchorElement && (!link.target || link.target === "_self") &&
+        link.href.split("#")[0] === window.location.href.split("#")[0] && document.getElementById(fragment.slice(1))) return;
       if (link && link.getAttribute("target") !== "_blank" && !window.confirm(footageBusy ? "Leave this workspace? The footage import may already have been saved. Leaving loses its in-memory file and exact retry request. Stay here to reload saved footage and recover safely." : "Leave this workspace? Unsaved edits will be lost. An unresolved request, if any, keeps its recovery token in this browser session.")) {
         event.preventDefault(); event.stopPropagation();
       }
@@ -130,10 +171,10 @@ export default function AnimationStudioPageClient() {
     window.addEventListener("beforeunload", prevent);
     document.addEventListener("click", navigate, true);
     return () => { window.removeEventListener("beforeunload", prevent); document.removeEventListener("click", navigate, true); };
-  }, [dirty, pending, footageBusy, compositionBusy, newTitle, newDescription]);
+  }, [dirty, pending, footageBusy, compositionBusy, planningBusy, chatBusy, photoshopBusy, newTitle, newDescription]);
 
   function submit(body: Record<string, unknown>, reset: Operation["reset"]) {
-    if (pending || inFlight.current || footageActive.current || compositionActive.current) return;
+    if (pending || inFlight.current || footageActive.current || compositionActive.current || planningActive.current || chatActive.current || photoshopActive.current) return;
     try {
       const operation: Operation = { key: crypto.randomUUID(), body: { ...body, requestedAt: new Date().toISOString() }, reset };
       sessionStorage.setItem(PENDING_KEY, JSON.stringify(operation));
@@ -142,17 +183,21 @@ export default function AnimationStudioPageClient() {
     } catch { setError("This browser could not retain a safe retry token. Nothing was submitted. Enable session storage and try again."); }
   }
   function openProject(projectId: string) {
-    if (pending || busy || footageActive.current || compositionActive.current || (dirty && !window.confirm("Discard your unsaved project and shot edits and load the saved project?"))) return;
+    if (pending || busy || footageActive.current || compositionActive.current || planningActive.current || chatActive.current || photoshopActive.current || (dirty && !window.confirm("Discard your unsaved project and shot edits and load the saved project?"))) return;
     void request(projectId);
   }
-  const locked = busy || !!pending || footageBusy || compositionBusy;
+  const locked = busy || !!pending || footageBusy || compositionBusy || planningBusy || chatBusy || photoshopBusy;
   const editing = workspaceView === "editing" && snapshot !== null;
+  const scenePlanningTarget = snapshot?.shots[0] ? `project-scene-planning-${snapshot.project.projectId}` : undefined;
 
   return <div className={editing ? styles.editingShell : undefined}><CodexForgeAppShell activePath="/animation-studio" focusMode sidebarMode="full" showRightRail={false} showSafetyStrip={false} contentMaxWidth="full">
     <div className={`${styles.studio} ${editing ? styles.editingStudio : ""}`}>
-      <header className={editing ? styles.editingHeader : styles.hero}><div><p className={styles.eyebrow}>{editing ? "Local editing workspace" : "Production OS · Local workspace"}</p><h1>Animation Studio</h1><p hidden={editing}>Shape the story. Edit saved compositions. Export the supported local trailer preset.</p></div>{!editing && <span className={styles.badge}>Local planning, footage &amp; export</span>}{snapshot && <nav className={styles.viewNavigation} aria-label="Studio workspace"><button ref={projectViewButton} type="button" aria-pressed={!editing} onClick={returnToProject}>Project &amp; imports</button><button type="button" aria-pressed={editing} disabled={footageBusy} aria-describedby={footageBusy ? "studio-import-navigation-lock" : undefined} onClick={() => setWorkspaceView("editing")}>Editing workspace</button></nav>}</header>
+      <header className={editing ? styles.editingHeader : styles.hero}><div><p className={styles.eyebrow}>{editing ? "Local editing workspace" : "Production OS · Local workspace"}</p><h1>Animation Studio</h1><p hidden={editing}>Shape the story. Edit saved compositions. Export the supported local trailer preset.</p></div>{!editing && <span className={styles.badge}>Local planning, footage &amp; export</span>}{snapshot && <nav className={styles.viewNavigation} aria-label="Studio workspace"><button ref={projectViewButton} type="button" aria-pressed={!editing} disabled={chatBusy || photoshopBusy} aria-describedby={photoshopBusy ? "studio-photoshop-navigation-lock" : chatBusy ? "studio-chat-navigation-lock" : undefined} onClick={returnToProject}>Project &amp; imports</button><button type="button" aria-pressed={editing} disabled={footageBusy || planningBusy || chatBusy || photoshopBusy} aria-describedby={photoshopBusy ? "studio-photoshop-navigation-lock" : chatBusy ? "studio-chat-navigation-lock" : planningBusy ? "studio-plan-navigation-lock" : footageBusy ? "studio-import-navigation-lock" : undefined} onClick={() => { if (!chatActive.current && !photoshopActive.current) setWorkspaceView("editing"); }}>Editing workspace</button></nav>}</header>
+      {chatBusy && <p id="studio-chat-navigation-lock" className={styles.warning}>Finish or discard the Creative chat draft and resolve its request before switching workspace or project.</p>}
+      {photoshopBusy && <p id="studio-photoshop-navigation-lock" className={styles.warning}>Finish or discard the Photoshop draft and resolve its native request before switching workspace or project.</p>}
       {footageBusy && <p id="studio-import-navigation-lock" className={styles.warning}>Finish or resolve the retained import in Project &amp; imports before opening the editing workspace.</p>}
-      <section hidden={editing} className={styles.boundary} aria-label="Execution boundary"><strong>Provider generation is not connected.</strong> Saved working-copy compositions can use the separately configured local renderer after readiness passes. In the editor’s Media panel, a configured native Blender source can prepare a short local preview, requiring separate explicit Start. No model, paid service or Adobe automation is enabled.</section>
+      {planningBusy && <p id="studio-plan-navigation-lock" className={styles.warning}>Save or discard script-planning drafts and resolve any pending request before leaving this project.</p>}
+      <StudioExecutionBoundary hidden={editing} />
       <div className={styles.status} aria-live="polite" role="status" hidden={editing && !busy && notice === "Loaded the saved local project."}>{busy ? "Working with the local workspace…" : notice}</div>
       {error && <div className={styles.error} role="alert">{error}</div>}
       {pending && <section className={styles.warning} aria-label="Unresolved local request"><strong>{busy ? "Exact request retained until confirmed" : "A request still needs confirmation"}</strong><p>The original request and retry token are retained in this browser session. Retrying asks the server for the same operation, not a new one.</p><code>{String(pending.body.action)} · {pending.key}</code><div className={styles.actions}><button disabled={busy} onClick={() => void request(undefined, pending)}>Retry exact request</button></div></section>}
@@ -164,15 +209,24 @@ export default function AnimationStudioPageClient() {
         <div className={styles.workspace}>{snapshot && project ? <>
           <div hidden={editing} className={styles.setupPanels}>
           {compositionBusy && <p className={styles.boundary}>Project changes stay locked while the editor has a working copy, unsaved edits or an unresolved request. Open Editing workspace to resolve the existing state; switching views does not discard it.</p>}
+          {!editing && <div className={`${styles.card} ${styles.planningGuide}`}><ProjectPlanningGuide projectId={snapshot.project.projectId} sceneTarget={scenePlanningTarget}/></div>}
+          {!editing && snapshot.shots[0] && <section className={styles.card} id={scenePlanningTarget} tabIndex={-1} aria-label="Creative chat and reviewed scene planning">
+            <StudioConversationPanel key={`project-chat:${snapshot.project.projectId}:${snapshot.shots[0].shotId}`} projectId={snapshot.project.projectId} shotId={snapshot.shots[0].shotId} projectName={snapshot.project.title}
+              selection={{ compositionId: null, layerId: null, material: null }} initialMode="scene" planningOnly
+              disabledReason={busy || !!pending || footageBusy || compositionBusy || planningBusy || photoshopBusy || dirty || !!newTitle || !!newDescription ? "Save or resolve other Studio work before a conversation action. If a working copy is open, use its Creative chat or return to the original editor first." : null}
+              onBusyChange={updateChatBusy} onCanonicalStateChanged={noCanonicalChange}/>
+          </section>}
+          {!editing && snapshot.shots[0] && <PhotoshopSourcePanel key={`photoshop:${snapshot.project.projectId}:${snapshot.shots[0].shotId}`} projectId={snapshot.project.projectId} shotId={snapshot.shots[0].shotId} disabled={busy || !!pending || footageBusy || compositionBusy || planningBusy || chatBusy || dirty || !!newTitle || !!newDescription} onBusyChange={updatePhotoshopBusy} />}
+          <ProductionPlanPanel key={`planning:${snapshot.project.projectId}`} projectId={snapshot.project.projectId} scenePlanningTarget={scenePlanningTarget} active={!editing} disabled={busy || !!pending || footageBusy || compositionBusy || chatBusy || photoshopBusy || dirty || !!newTitle || !!newDescription} onBusyChange={updatePlanningBusy} />
           <section className={styles.card}><div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Project manifest · Revision {snapshot.project.revision}</p><h2>{snapshot.project.title}</h2></div><button className={styles.secondary} disabled={locked} onClick={() => openProject(snapshot.project.projectId)}>Reload saved</button></div><p className={styles.identifier}>{snapshot.project.projectId}</p><form className={styles.form} onSubmit={event => { event.preventDefault(); submit({ action: "revise-project", projectId: snapshot.project.projectId, ...project }, "project"); }}><label htmlFor="project-title">Project name</label><input id="project-title" required maxLength={256} disabled={locked} value={project.title} onChange={event => { setProject({ ...project, title: event.target.value }); setProjectDirty(true); }} /><label htmlFor="project-description">Brief</label><textarea id="project-description" rows={3} maxLength={16384} disabled={locked} value={project.description} onChange={event => { setProject({ ...project, description: event.target.value }); setProjectDirty(true); }} /><div className={styles.actions}><button disabled={locked || !projectDirty}>Save project</button><span className={styles.muted}>{projectDirty ? "Unsaved project edits" : "Project saved"}</span></div></form></section>
           {shot && <section className={styles.card}><div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Shot manifest · Revision {shot.expectedRevision}</p><h2>Shot workspace</h2></div><span className={styles.badge}>{snapshot.shots[0]?.generationMethod}</span></div><p className={styles.identifier}>{shot.shotId}</p><form className={styles.form} onSubmit={event => { event.preventDefault(); const { expectedRevision, shotId, ...changes } = shot; submit({ action: "revise-shot", projectId: snapshot.project.projectId, shotId, expectedRevision, changes: { ...changes, notes: changes.notes.filter(note => note.trim().length > 0) } }, "shot"); }}>
             {([ ["description", "What happens in this shot?"], ["storyPurpose", "Why does it matter to the story?"], ["action", "Action and movement"] ] as const).map(([field, label]) => <div className={styles.form} key={field}><label htmlFor={`shot-${field}`}>{label}</label><textarea id={`shot-${field}`} required rows={3} maxLength={field === "storyPurpose" ? 4096 : 16384} disabled={locked} value={shot[field]} onChange={event => { setShot({ ...shot, [field]: event.target.value }); setShotDirty(true); }} /></div>)}
             <label htmlFor="shot-duration">Duration in seconds</label><input id="shot-duration" className={styles.duration} type="number" min={0.001} max={3600} step="any" required disabled={locked} value={Number.isNaN(shot.duration) ? "" : shot.duration} onChange={event => { setShot({ ...shot, duration: event.target.valueAsNumber }); setShotDirty(true); }} /><label htmlFor="shot-notes">Production notes · one per line; blank lines are ignored</label><textarea id="shot-notes" rows={4} maxLength={16384} disabled={locked} value={shot.notes.join("\n")} onChange={event => { setShot({ ...shot, notes: event.target.value.split("\n") }); setShotDirty(true); }} /><div className={styles.actions}><button disabled={locked || !shotDirty || !Number.isFinite(shot.duration)}>Save shot</button><span className={styles.muted}>{shotDirty ? "Unsaved shot edits" : "Shot saved"}</span></div>
           </form></section>}
-          <FootageImportPanel key={snapshot.project.projectId} snapshot={snapshot} active={!editing} disabled={busy || !!pending || compositionBusy || dirty || !!newTitle || !!newDescription} onBusyChange={updateFootageBusy} onImported={next => { if (!result) return; install({ ...result, snapshot: next, projects: result.projects.map(item => item.projectId === next.project.projectId ? next.project : item), dryRun: undefined }, "all"); }} />
+          <FootageImportPanel key={snapshot.project.projectId} snapshot={snapshot} active={!editing} disabled={busy || !!pending || compositionBusy || planningBusy || chatBusy || photoshopBusy || dirty || !!newTitle || !!newDescription} onBusyChange={updateFootageBusy} onImported={next => { if (!result) return; install({ ...result, snapshot: next, projects: result.projects.map(item => item.projectId === next.project.projectId ? next.project : item), dryRun: undefined }, "all"); }} />
           </div>
           <div hidden={!editing} className={styles.editorHost}>
-            <EditorialWorkspacePanel key={`${snapshot.project.projectId}:${snapshot.project.revision}`} projectId={snapshot.project.projectId} projectName={snapshot.project.title} workspaceActive={editing} onReturnToProject={returnToProject} disabled={busy || !!pending || footageBusy || dirty || !!newTitle || !!newDescription} onBusyChange={updateCompositionBusy} />
+            <EditorialWorkspacePanel key={`${snapshot.project.projectId}:${snapshot.project.revision}`} projectId={snapshot.project.projectId} projectName={snapshot.project.title} workspaceActive={editing} onReturnToProject={returnToProject} disabled={busy || !!pending || footageBusy || photoshopBusy || dirty || !!newTitle || !!newDescription} onBusyChange={updateCompositionBusy} onChatBusyChange={updateChatBusy} />
           </div>
           <div hidden={editing} className={styles.setupPanels}>
           <section className={styles.card}><p className={styles.eyebrow}>Readiness, not execution</p><h2>Check the production plan</h2><p>Uses only the saved shot. No installed engine is assumed available, and a dry run grants no approval. Generation is not priced; no execution cost is incurred by this local check.</p><button disabled={locked || dirty || !shot} onClick={() => shot && submit({ action: "dry-run", projectId: snapshot.project.projectId, shotId: shot.shotId }, "none")}>Run planning check</button>{dirty && <p className={styles.muted}>Save your edits before checking this plan.</p>}{dryRun !== null && <div className={styles.dryRun}><h3>{dryRun.route.status === "BLOCKED" ? "Blocked: engine readiness is not verified" : "Plan reviewed — execution is still disabled"}</h3><p>Method: {dryRun.route.selectedMethod.replaceAll("_", " ")} · saved shot revision {dryRun.shotRevision}</p><p>No engine checks or provider calls were made. No jobs were created.</p>{dryRun.route.blockedCapabilities.length > 0 && <p>Missing capability evidence: {dryRun.route.blockedCapabilities.join(", ")}</p>}<details><summary>Exact planning result and source revisions</summary><pre>{JSON.stringify(dryRun, null, 2)}</pre></details></div>}<div className={styles.gates}>{APPROVAL_GATES.map(gate => { const matching = snapshot.approvals.filter(item => item.gate === gate); const approval = matching[matching.length - 1]; return <div key={gate}><span>{GATE_LABELS[gate].replaceAll("_", " ")}</span><strong>{approval?.state ?? "Not requested"}</strong></div>; })}</div><p className={styles.muted}>Recorded decisions shown for context; exact current-scope approval is checked separately by the server.</p></section>

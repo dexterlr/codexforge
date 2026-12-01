@@ -13,9 +13,11 @@ import { readBlenderJob } from "./blender-source-identity.server";
 import { BlenderBoundaryError, canonicalBlenderFile, checkBlenderWorkCapacity, readBlenderConfiguration, verifyApprovedBlenderSource, type ApprovedBlenderSource } from "./blender-source-config.server";
 import { BLENDER_ADAPTER_VERSION, BLENDER_COLOUR_TRANSFORM, BlenderAdapterError, getBlenderAdapterScripts, inspectBlenderSource, isExactBlenderProcessAlive, renderBlenderPreview, type BlenderProcessIdentity } from "./blender-adapter.server";
 import type { BlenderAction } from "./blender-http.server";
-import { BLENDER_EDIT_ADAPTER, assertBlenderEditAdapterBinding, isBlenderEditJob, srgbToBlenderLinear, validateBlenderEditProposal, type BlenderEditPolicy, type BlenderMaterialInspection, type BlenderEditProposal } from "./blender-edit-contract";
+import { BLENDER_EDIT_ADAPTER, assertBlenderEditAdapterBinding, isBlenderEditJob, srgbToBlenderLinear, validateBlenderEditProposal, type BlenderEditPolicy, type BlenderMaterialInspection, type BlenderEditProposal, type BlenderEditAiProvenance } from "./blender-edit-contract";
 import { readBlenderEditJob } from "./blender-edit-identity.server";
 import { applyBlenderMaterialEdit, getBlenderEditScripts, inspectBlenderMaterials } from "./blender-adapter.server";
+import { createMaterialProposalService, type MaterialProposalAction, type MaterialProposalContext, type MaterialProposalSelection, type MaterialProposalInference } from "./material-proposal-service.server";
+import { getMaterialProposalAvailability, requestMaterialProposal } from "./material-proposal-transport.server";
 
 const ACTOR = "local-studio-blender-operator";
 const STATE = Symbol.for("codexforge.studio.blender.executions.v1");
@@ -89,8 +91,8 @@ function settings(config: ReturnType<typeof readBlenderConfiguration>,descriptor
   const scripts=getBlenderAdapterScripts();
   return {profile:BLENDER_PROFILE,...input,width:1280,height:720,fps:25,adapterVersion:BLENDER_ADAPTER_VERSION,blender:{...config.blender,version:String(descriptor.inspection.blenderVersion)},ffmpeg:config.ffmpeg,ffprobe:config.ffprobe,scriptHashes:{inspect:scripts.inspect.sha256,render:scripts.render.sha256},colourTransform:BLENDER_COLOUR_TRANSFORM};
 }
-export function inspectStudioBlender(projectId:StudioId<"project">,shotId:StudioId<"shot">) {
-  return withRepository(repository=>{
+export async function inspectStudioBlender(projectId:StudioId<"project">,shotId:StudioId<"shot">) {
+  const native = withRepository(repository=>{
     const snapshot=repository.loadManifest(projectId);if(!snapshot.shots.some(shot=>shot.shotId===shotId))blocked("BLENDER_SHOT_MISSING","Choose a saved shot before using a native source.");
     let configuration:ReturnType<typeof readBlenderConfiguration>|null=null,unavailable:string|null=null;
     try{configuration=readBlenderConfiguration();}catch(error){unavailable=error instanceof BlenderBoundaryError?error.message:"The qualified local Blender tools are unavailable.";}
@@ -105,6 +107,7 @@ export function inspectStudioBlender(projectId:StudioId<"project">,shotId:Studio
     if(configuration)try{const filename=path.join(configuration.workRoot,"blender-active-lease.json");canonicalBlenderFile(filename,16384);const retained=JSON.parse(readFileSync(filename,"utf8"));inspectionRecovery=retained.operation==="inspect"&&!isExactBlenderProcessAlive({processId:retained.pid,identity:retained.identity});}catch{/* Unavailable/corrupt ownership never permits release. */}
     return {projectId,shotId,projectRevision:snapshot.project.revision,enabled:!!configuration,unavailable,inspectionRecovery,editEnabled,editUnavailable,catalogue:configuration?.sources.map(({sourceId,label,version,lineage})=>({sourceId,label,version,lineage}))??[],sources,jobs,editJobs,providerRequests:0,delivery:"SERVER_GENERATED_LOCAL_RENDER",previewMode:"Direct native scene preview; external authored contact-shadow composite is not reproduced. Final character is not approved."};
   });
+  return { ...native, materialAi: await getMaterialProposalAvailability() };
 }
 async function render(projectId:StudioId<"project">,jobId:StudioId<"job">,entry:Running,descriptor:BlenderSourceDescriptor,source:ResolvedBlenderSource,config:ReturnType<typeof readBlenderConfiguration>,release:()=>void,filename:string) {
   let count=0;
@@ -143,7 +146,8 @@ async function render(projectId:StudioId<"project">,jobId:StudioId<"job">,entry:
     try{release();}catch{/* A changed lease is intentionally retained. */}
   }
 }
-export async function executeStudioBlender(input:BlenderAction,key:string) {
+export async function executeStudioBlender(input:BlenderAction,key:string,signal?:AbortSignal) {
+  if (["ai-propose", "ai-reject", "ai-prepare"].includes(input.action)) return materialProposalService.execute(input as MaterialProposalAction, key, signal);
   if (["inspect-edit", "prepare-edit", "apply-edit", "reconcile-edit"].includes(input.action)) return executeMaterialEdit(input as Extract<BlenderAction, { action: "inspect-edit" | "prepare-edit" | "apply-edit" | "reconcile-edit" }>, key);
   if(input.action==="reconcile-inspection"){
     withRepository(repository=>repository.loadManifest(input.projectId));
@@ -238,7 +242,42 @@ export async function executeStudioBlender(input:BlenderAction,key:string) {
 type MaterialAction = Extract<BlenderAction, { action: "inspect-edit" | "prepare-edit" | "apply-edit" | "reconcile-edit" }>;
 function materialPins() { const scripts = getBlenderEditScripts(); return { materialEdit: scripts.materialEdit.sha256, semanticSnapshot: scripts.semanticSnapshot.sha256 }; }
 function materialPolicy(source: ResolvedBlenderSource): BlenderEditPolicy { if (!source.editPolicy) return blocked("BLENDER_EDIT_NOT_QUALIFIED", "This exact source has no deployment-approved material and protected-element policy. No target is editable."); return { ...source.editPolicy, sourceSha256: source.sha256 }; }
-async function executeMaterialEdit(input: MaterialAction, key: string): Promise<unknown> {
+type MaterialSelection = Pick<MaterialProposalSelection, "projectId" | "shotId" | "assetId" | "version">;
+function materialSourceContext(input: MaterialSelection, config: ReturnType<typeof readBlenderConfiguration>) {
+  const ref: AssetRef = { assetId: input.assetId, version: input.version };
+  const saved = withRepository(repository => {
+    const state = repository.loadManifest(input.projectId);
+    if (!state.shots.some(shot => shot.shotId === input.shotId) || state.assets.filter(asset => asset.assetId === ref.assetId).at(-1)?.version !== ref.version) return blocked("BLENDER_EDIT_STALE", "Choose the latest registered source in this saved shot.");
+    const asset = state.assets.find(asset => asset.assetId === ref.assetId && asset.version === ref.version);
+    if (asset?.provenance.adapterMetadata?.settings.shotId !== input.shotId) return blocked("BLENDER_EDIT_STALE", "The source belongs to a different shot.");
+    return { descriptor: repository.readBlenderSource(input.projectId, ref), projectRevision: state.project.revision };
+  });
+  const source = approved(config, saved.descriptor, input.projectId);
+  return { ...saved, ref, source, policy: materialPolicy(source) };
+}
+/** Read-only server resolution: never imports client/model inspection data or starts Blender. */
+export function resolveBlenderMaterialProposalContext(input: MaterialSelection & Pick<MaterialProposalSelection, "expectedProjectRevision" | "inspectionDigest" | "targetId">): MaterialProposalContext {
+  const config = readBlenderConfiguration(), pins = materialPins(), legacyAdapterDigest = getBlenderAdapterScripts().digest;
+  return materialProposalContext(input, config, pins, legacyAdapterDigest);
+}
+function materialProposalContext(input: MaterialSelection & Pick<MaterialProposalSelection, "expectedProjectRevision" | "inspectionDigest" | "targetId">, config: ReturnType<typeof readBlenderConfiguration>, pins: BlenderEditProposal["scriptHashes"], legacyAdapterDigest: string): MaterialProposalContext {
+  const { ref, descriptor, projectRevision, source, policy } = materialSourceContext(input, config);
+  if (projectRevision !== input.expectedProjectRevision) return blocked("BLENDER_EDIT_STALE", "The saved project changed. Refresh before requesting or approving a material proposal.");
+  const saved = materialInspections.get(input.inspectionDigest);
+  if (!saved || saved.projectId !== input.projectId || digest(saved.source) !== digest(ref) || saved.descriptorHash !== digest(descriptor) || digest(saved.policy) !== digest(policy) || saved.legacyAdapterDigest !== legacyAdapterDigest || digest(saved.scriptHashes) !== digest(pins)) return blocked("BLENDER_EDIT_INSPECTION_STALE", "Inspect this exact source again before preparing its edit. No automatic inspection or edit was run.");
+  const target = saved.inspection.targets.find(target => target.targetId === input.targetId);
+  if (!target?.eligible || !target.originalLinear) return blocked("BLENDER_EDIT_TARGET_UNSUPPORTED", target?.reason ?? "The exact material target is unavailable.");
+  return { projectRevision, proposalBase: { format: "studio-blender-material-proposal-v1", projectId: input.projectId, shotId: input.shotId, source: ref, descriptorHash: digest(descriptor), blendSha256: source.sha256, inspectionDigest: input.inspectionDigest, semanticDigest: saved.inspection.semanticDigest, dependenciesDigest: saved.inspection.dependenciesDigest, protectedDigest: saved.inspection.protectedDigest, policy, target, originalLinear: target.originalLinear, adapterVersion: BLENDER_EDIT_ADAPTER, blender: { ...config.blender, version: String(descriptor.inspection.blenderVersion) }, scriptHashes: pins, legacyAdapterDigest } };
+}
+/** The conversation reuses this exact review/preparation authority; its model response
+ * was already admitted through the same local ledger and does not trigger a second call. */
+export function createStudioBlenderProposalService(infer: MaterialProposalInference) { return createMaterialProposalService({
+  resolve: resolveBlenderMaterialProposalContext,
+  infer,
+  prepare: (selection, colourSrgb, aiProvenance, key) => executeMaterialEdit({ action: "prepare-edit", projectId: selection.projectId, shotId: selection.shotId, assetId: selection.assetId, version: selection.version, expectedProjectRevision: selection.expectedProjectRevision, inspectionDigest: selection.inspectionDigest, targetId: selection.targetId, requestedAt: selection.requestedAt, colourSrgb }, key, aiProvenance),
+}); }
+const materialProposalService = createStudioBlenderProposalService(requestMaterialProposal);
+async function executeMaterialEdit(input: MaterialAction, key: string, aiProvenance?: BlenderEditAiProvenance): Promise<unknown> {
   const config = readBlenderConfiguration(), pins = materialPins(), legacyAdapterDigest = getBlenderAdapterScripts().digest;
   if (input.action === "reconcile-edit") {
     return withRepository(repository => {
@@ -252,12 +291,16 @@ async function executeMaterialEdit(input: MaterialAction, key: string): Promise<
       const recovered = withRepository(repository => {
         const state = repository.loadManifest(input.projectId), keyHash = createHash("sha256").update(key).digest("hex"); if (!state.receipts.some(receipt => receipt.keyHash === keyHash)) return null;
         const event = repository.readCanonicalEvent(input.projectId, `event_${digest({ projectId: input.projectId, keyHash }).slice(0, 24)}` as StudioId<"event">), request = event.details.request as JsonObject | undefined, stored = request?.input as unknown as { proposal: BlenderEditProposal; expectedProjectRevision: number; requestedAt: string; shotId: string } | undefined;
-        if (request?.type !== "PREPARE_BLENDER_EDIT" || !stored || stored.requestedAt !== input.requestedAt || stored.expectedProjectRevision !== input.expectedProjectRevision || stored.shotId !== input.shotId || stored.proposal.source.assetId !== input.assetId || stored.proposal.source.version !== input.version || stored.proposal.inspectionDigest !== input.inspectionDigest || stored.proposal.target.targetId !== input.targetId || stored.proposal.colourSrgb !== input.colourSrgb.toUpperCase()) return blocked("BLENDER_RECEIPT_CONFLICT", "The exact native request key has different inputs.");
+        if (request?.type !== "PREPARE_BLENDER_EDIT" || !stored || stored.requestedAt !== input.requestedAt || stored.expectedProjectRevision !== input.expectedProjectRevision || stored.shotId !== input.shotId || stored.proposal.source.assetId !== input.assetId || stored.proposal.source.version !== input.version || stored.proposal.inspectionDigest !== input.inspectionDigest || stored.proposal.target.targetId !== input.targetId || stored.proposal.colourSrgb !== input.colourSrgb.toUpperCase() || digest(stored.proposal.aiProvenance ?? null) !== digest(aiProvenance ?? null)) return blocked("BLENDER_RECEIPT_CONFLICT", "The exact native request key has different inputs.");
         return repository.prepareBlenderEdit({ projectId: input.projectId, shotId: input.shotId, expectedProjectRevision: input.expectedProjectRevision, requestedAt: input.requestedAt, proposal: stored.proposal }, key, ACTOR);
       }); if (recovered) return recovered;
     }
-    const ref: AssetRef = { assetId: input.assetId, version: input.version }, descriptor = withRepository(repository => { const state = repository.loadManifest(input.projectId); if (!state.shots.some(shot => shot.shotId === input.shotId) || state.assets.filter(asset => asset.assetId === ref.assetId).at(-1)?.version !== ref.version) return blocked("BLENDER_EDIT_STALE", "Choose the latest registered source in this saved shot."); const asset = state.assets.find(asset => asset.assetId === ref.assetId && asset.version === ref.version); if (asset?.provenance.adapterMetadata?.settings.shotId !== input.shotId) return blocked("BLENDER_EDIT_STALE", "The source belongs to a different shot."); return repository.readBlenderSource(input.projectId, ref); });
-    const source = approved(config, descriptor, input.projectId), policy = materialPolicy(source);
+    if (input.action === "prepare-edit") {
+      const { proposalBase } = materialProposalContext(input, config, pins, legacyAdapterDigest);
+      const proposal = validateBlenderEditProposal({ ...proposalBase, colourSrgb: input.colourSrgb.toUpperCase(), requestedLinear: srgbToBlenderLinear(input.colourSrgb, proposalBase.originalLinear[3]), ...(aiProvenance ? { aiProvenance } : {}) });
+      return withRepository(repository => repository.prepareBlenderEdit({ projectId: input.projectId, shotId: input.shotId, expectedProjectRevision: input.expectedProjectRevision, requestedAt: input.requestedAt, proposal }, key, ACTOR));
+    }
+    const { ref, descriptor, source, policy } = materialSourceContext(input, config);
     if (input.action === "inspect-edit") {
       const copy = sourceCopy(config, source), release = lease(config.workRoot, "inspect", copy.directory);
       try {
@@ -267,10 +310,6 @@ async function executeMaterialEdit(input: MaterialAction, key: string): Promise<
         const inspectionDigest = digest(inspection); if (materialInspections.size >= 16) materialInspections.delete(materialInspections.keys().next().value!); materialInspections.set(inspectionDigest, { projectId: input.projectId, source: ref, descriptorHash: digest(descriptor), policy, inspection, scriptHashes: pins, legacyAdapterDigest }); return { source: ref, inspectionDigest, inspection };
       } finally { release(); }
     }
-    const saved = materialInspections.get(input.inspectionDigest); if (!saved || saved.projectId !== input.projectId || digest(saved.source) !== digest(ref) || saved.descriptorHash !== digest(descriptor) || digest(saved.policy) !== digest(policy) || saved.legacyAdapterDigest !== legacyAdapterDigest || digest(saved.scriptHashes) !== digest(pins)) return blocked("BLENDER_EDIT_INSPECTION_STALE", "Inspect this exact source again before preparing its edit. No automatic inspection or edit was run.");
-    const target = saved.inspection.targets.find(target => target.targetId === input.targetId); if (!target?.eligible || !target.originalLinear) return blocked("BLENDER_EDIT_TARGET_UNSUPPORTED", target?.reason ?? "The exact material target is unavailable.");
-    const proposal = validateBlenderEditProposal({ format: "studio-blender-material-proposal-v1", projectId: input.projectId, shotId: input.shotId, source: ref, descriptorHash: digest(descriptor), blendSha256: source.sha256, inspectionDigest: input.inspectionDigest, semanticDigest: saved.inspection.semanticDigest, dependenciesDigest: saved.inspection.dependenciesDigest, protectedDigest: saved.inspection.protectedDigest, policy, target, colourSrgb: input.colourSrgb.toUpperCase(), originalLinear: target.originalLinear, requestedLinear: srgbToBlenderLinear(input.colourSrgb, target.originalLinear[3]), adapterVersion: BLENDER_EDIT_ADAPTER, blender: { ...config.blender, version: String(descriptor.inspection.blenderVersion) }, scriptHashes: pins, legacyAdapterDigest });
-    return withRepository(repository => repository.prepareBlenderEdit({ projectId: input.projectId, shotId: input.shotId, expectedProjectRevision: input.expectedProjectRevision, requestedAt: input.requestedAt, proposal }, key, ACTOR));
   }
   const context = withRepository(repository => { const job = repository.loadManifest(input.projectId).jobs.find(job => job.jobId === input.jobId); if (!job || !isBlenderEditJob(job)) return blocked("BLENDER_EDIT_MISSING", "The exact native edit was not found."); const execution = readBlenderEditJob(job); if (execution.proposalDigest !== input.proposalDigest || input.approved !== true) return blocked("BLENDER_EDIT_APPROVAL_CHANGED", "Explicit approval must match the exact prepared edit."); return { job, execution, descriptor: repository.readBlenderSource(input.projectId, execution.proposal.source) }; });
   if (context.execution.phase !== "PREPARED") return { jobId: input.jobId, started: false, state: context.execution.phase };

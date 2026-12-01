@@ -123,6 +123,9 @@ export function assertStudioFootageMediaRequest(request: Request, listeners?: re
 export function assertStudioFootageUploadRequest(request: Request, listeners?: readonly string[] | null): URL {
   return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/footage/upload`, true, false, true);
 }
+export function assertStudioReferenceImageRequest(request: Request, listeners?: readonly string[] | null): URL {
+  return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/reference-image`, true, false, true);
+}
 export function assertStudioEditorialRequest(request: Request, media: boolean, listeners?: readonly string[] | null): URL {
   return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/editorial${media ? "/media" : ""}`);
 }
@@ -143,6 +146,26 @@ export function assertStudioEditorialV2RenderRequest(request: Request, listeners
 /** Native source operations retain the established direct-loopback operator boundary. */
 export function assertStudioBlenderRequest(request: Request, listeners?: readonly string[] | null): URL {
   return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/blender`);
+}
+/** Typed Photoshop actions use the existing direct-loopback operator authority. */
+export function assertStudioPhotoshopRequest(request: Request, listeners?: readonly string[] | null): URL {
+  return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/photoshop`);
+}
+/** Native preview elements cannot send the operator marker; all other boundaries remain. */
+export function assertStudioPhotoshopOutputRequest(request: Request, listeners?: readonly string[] | null): URL {
+  return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/photoshop/output`, false, true);
+}
+/** Planning documents retain the same direct-loopback, origin and marker checks. */
+export function assertStudioProductionPlanRequest(request: Request, listeners?: readonly string[] | null): URL {
+  return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/production-plan`);
+}
+/** Layout corrections use the same local operator authority; they never dispatch AI. */
+export function assertStudioSourceLayoutRequest(request: Request, listeners?: readonly string[] | null): URL {
+  return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/source-layout`);
+}
+/** Conversation retains the exact direct-loopback operator boundary. */
+export function assertStudioChatRequest(request: Request, listeners?: readonly string[] | null): URL {
+  return assertRequest(request, listeners === undefined ? activeListenerAddresses() : listeners, `${ENDPOINT}/chat`);
 }
 export function assertStudioEditorialV2RenderOutputRequest(request: Request, listeners?: readonly string[] | null): URL {
   // Native <video>/<a> requests cannot attach the operator marker. This omits

@@ -16,21 +16,23 @@ export const blenderArchivePath = (projectId: StudioId<"project">, hash: string)
 const object = (value: unknown): JsonObject | null => value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : null;
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+const photoshopTypes = ["REGISTER_PHOTOSHOP_SOURCE", "PREPARE_PHOTOSHOP_EDIT", "REJECT_PHOTOSHOP_EDIT_BEFORE_EXECUTION", "ACQUIRE_PHOTOSHOP_EDIT", "CHECKPOINT_PHOTOSHOP_EDIT", "PUBLISH_PHOTOSHOP_EDIT", "TERMINATE_PHOTOSHOP_EDIT", "REVIEW_PHOTOSHOP_EDIT"];
+const nativeEvent = (details: JsonObject) => details.blenderOperation === true || details.photoshopOperation === true && photoshopTypes.includes(String(object(details.request)?.type));
 
 /** Full immutable event bodies retain exact old receipt payloads and original audit hashes. */
 export function compactBlenderEvent(event: ProductionEvent): { event: ProductionEvent; record: Buffer } {
   const { eventHash, ...body } = event;
-  if (event.details.blenderOperation !== true || !object(event.details.request) || typeof object(event.details.request)!.type !== "string" || object(event.details.journal) || digest(body) !== eventHash) return blenderFail("BLENDER_JOURNAL_INVALID");
+  if (!nativeEvent(event.details) || !object(event.details.request) || typeof object(event.details.request)!.type !== "string" || object(event.details.journal) || digest(body) !== eventHash) return blenderFail("BLENDER_JOURNAL_INVALID");
   const result = object(event.details.result);
   if (!result || !["APPLIED", "BLOCKED"].includes(String(result.status)) || typeof result.code !== "string" || result.revision !== event.sequence) return blenderFail("BLENDER_JOURNAL_INVALID");
-  const value = object(result.value), job = object(value?.job) ?? (typeof value?.jobId === "string" ? value : null), checkpoint = object(job?.checkpoint), execution = object(checkpoint?.blenderExecution) ?? object(checkpoint?.blenderEdit), spec = object(execution?.spec) ?? object(execution?.proposal);
+  const value = object(result.value), job = object(value?.job) ?? (typeof value?.jobId === "string" ? value : null), checkpoint = object(job?.checkpoint), execution = object(checkpoint?.blenderExecution) ?? object(checkpoint?.blenderEdit) ?? object(checkpoint?.photoshopEdit), spec = object(execution?.spec) ?? object(execution?.proposal);
   const compactResult: StudioResult = {
     status: result.status as StudioResult["status"], code: result.code, revision: event.sequence,
     value: { format: RESULT, eventHash, subjectId: event.subjectId, source: spec?.source ?? null, specDigest: execution?.specDigest ?? execution?.proposalDigest ?? null, phase: execution?.phase ?? null, outputs: job?.outputs ?? [] },
   };
   const record = Buffer.from(canonical(body));
   if (record.length > LIMIT) return blenderFail("BLENDER_JOURNAL_CAPACITY");
-  return { record, event: { ...event, details: { blenderOperation: true, request: { type: object(event.details.request)!.type }, result: compactResult as unknown as JsonObject, journal: { format: FORMAT, sha256: eventHash, byteLength: record.length } } } };
+  return { record, event: { ...event, details: { ...(event.details.photoshopOperation === true ? { photoshopOperation: true } : { blenderOperation: true }), request: { type: object(event.details.request)!.type }, result: compactResult as unknown as JsonObject, journal: { format: FORMAT, sha256: eventHash, byteLength: record.length } } } };
 }
 
 function originalEvent(root: CreatorNativeRoot, projectId: StudioId<"project">, eventHash: string, pending?: BlenderJournalRecords): ProductionEvent {
@@ -39,7 +41,7 @@ function originalEvent(root: CreatorNativeRoot, projectId: StudioId<"project">, 
   let body: Omit<ProductionEvent, "eventHash">;
   try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as typeof body; }
   catch { return blenderFail("BLENDER_JOURNAL_INVALID"); }
-  if (sha(bytes) !== eventHash || canonical(body) !== bytes.toString("utf8") || body.projectId !== projectId || Object.hasOwn(body, "eventHash") || object(body.details)?.blenderOperation !== true || object(object(body.details)?.journal)) return blenderFail("BLENDER_JOURNAL_INVALID");
+  if (sha(bytes) !== eventHash || canonical(body) !== bytes.toString("utf8") || body.projectId !== projectId || Object.hasOwn(body, "eventHash") || !object(body.details) || !nativeEvent(body.details) || object(object(body.details)?.journal)) return blenderFail("BLENDER_JOURNAL_INVALID");
   return { ...body, eventHash };
 }
 

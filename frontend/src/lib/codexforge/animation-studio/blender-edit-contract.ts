@@ -7,11 +7,18 @@ export type BlenderRgba = [number, number, number, number];
 export interface BlenderEditPolicy { sourceSha256: string; allowedMaterials: string[]; protectedObjects: string[]; protectedMaterials: string[] }
 export interface BlenderMaterialTarget { targetId: string; materialName: string; nodeName: string; socketIdentifier: string; originalLinear: BlenderRgba | null; users: string[]; eligible: boolean; reason: string | null }
 export interface BlenderMaterialInspection { format: "studio-blender-material-inspection-v1"; sourceSha256: string; sourceBytes: number; semanticDigest: string; dependenciesDigest: string; protectedDigest: string; policyDigest: string; targets: BlenderMaterialTarget[] }
+/** Compact planning provenance only. It supplies no native authority or executable values. */
+export interface BlenderEditAiProvenance {
+  format: "studio-material-ai-provenance-v1"; requestId: string; proposalId: string; proposalDigest: string;
+  instructionDigest: string; contextDigest: string; adapterId: string; model: string; modelDigest: string;
+  requestDigest: string; responseDigest: string; validation: "VALIDATED_SELECTED_BASE_COLOUR";
+}
 export interface BlenderEditProposal {
   format: "studio-blender-material-proposal-v1"; projectId: StudioId<"project">; shotId: StudioId<"shot">; source: AssetRef; descriptorHash: string; blendSha256: string;
   inspectionDigest: string; semanticDigest: string; dependenciesDigest: string; protectedDigest: string; policy: BlenderEditPolicy; target: BlenderMaterialTarget;
   colourSrgb: string; originalLinear: BlenderRgba; requestedLinear: BlenderRgba; adapterVersion: typeof BLENDER_EDIT_ADAPTER;
   blender: { path: string; sha256: string; version: string }; scriptHashes: { materialEdit: string; semanticSnapshot: string }; legacyAdapterDigest: string;
+  aiProvenance?: BlenderEditAiProvenance;
 }
 export interface BlenderMaterialVerification { format: "studio-blender-material-verification-v1"; outputSha256: string; outputBytes: number; beforeSemanticDigest: string; afterSemanticDigest: string; protectedDigest: string; changedTargetId: string; originalLinear: BlenderRgba; requestedLinear: BlenderRgba; reopened: true; onlyIntendedChange: true }
 export interface BlenderEditExecution { format: "studio-blender-material-execution-v1"; proposal: BlenderEditProposal; proposalDigest: string; preparedRevision: number; phase: "PREPARED" | "RUNNING" | "COMPLETED" | "FAILED" | "INTERRUPTED"; process: { pid: number; identity: string; executableSha256: string; startedAt: string } | null; verification: BlenderMaterialVerification | null; source: AssetRef | null }
@@ -21,6 +28,17 @@ export function srgbToBlenderLinear(colour: string, alpha = 1): BlenderRgba {
   if (typeof colour !== "string" || colour.length !== 7 || !/^#[0-9a-fA-F]{6}$/u.test(colour)) return blenderFail("BLENDER_COLOUR_INVALID", "Choose a six-digit sRGB colour. Native RGB values use scene-linear sRGB; alpha is preserved.");
   const rgb = [1, 3, 5].map(offset => { const c = Number.parseInt(colour.slice(offset, offset + 2), 16) / 255; return Math.fround(c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4); });
   return editRgba([...rgb, alpha]);
+}
+/** Display-only inverse for the before swatch; native writes still use srgbToBlenderLinear. */
+export function blenderLinearToSrgb(colour: BlenderRgba): string {
+  return "#" + editRgba(colour).slice(0, 3).map(value => Math.round(255 * (value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055)).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+export function validateBlenderEditAiProvenance(input: unknown): BlenderEditAiProvenance {
+  const v = blenderObject(input);
+  blenderExact(v, "format,requestId,proposalId,proposalDigest,instructionDigest,contextDigest,adapterId,model,modelDigest,requestDigest,responseDigest,validation");
+  if (v.format !== "studio-material-ai-provenance-v1" || v.validation !== "VALIDATED_SELECTED_BASE_COLOUR" || typeof v.adapterId !== "string" || !/^[a-zA-Z0-9_.-]{1,96}$/u.test(v.adapterId) || typeof v.model !== "string" || !/^[a-zA-Z0-9_.:/-]{1,128}$/u.test(v.model)) blenderFail("BLENDER_AI_PROVENANCE_INVALID");
+  for (const key of ["requestId", "proposalId", "proposalDigest", "instructionDigest", "contextDigest", "modelDigest", "requestDigest", "responseDigest"]) blenderHash(v[key]);
+  return v as unknown as BlenderEditAiProvenance;
 }
 function names(value: unknown): string[] { if (!Array.isArray(value) || value.length > 256 || value.some(v => typeof v !== "string" || !v || v.length > 256 || /[\u0000-\u001f]/u.test(v)) || new Set(value).size !== value.length) return blenderFail("BLENDER_EDIT_POLICY_INVALID"); return value; }
 export function validateBlenderEditPolicy(input: unknown): BlenderEditPolicy { const v = blenderObject(input); blenderExact(v, "sourceSha256,allowedMaterials,protectedObjects,protectedMaterials"); blenderHash(v.sourceSha256); if (!names(v.allowedMaterials).length || !names(v.protectedObjects).length || !names(v.protectedMaterials).length || names(v.allowedMaterials).some(name => names(v.protectedMaterials).includes(name))) blenderFail("BLENDER_EDIT_POLICY_INVALID"); return v as unknown as BlenderEditPolicy; }
@@ -32,7 +50,8 @@ export function validateBlenderMaterialInspection(input: unknown): BlenderMateri
   return v as unknown as BlenderMaterialInspection;
 }
 export function validateBlenderEditProposal(input: unknown): BlenderEditProposal {
-  const v = blenderObject(input); blenderExact(v, "format,projectId,shotId,source,descriptorHash,blendSha256,inspectionDigest,semanticDigest,dependenciesDigest,protectedDigest,policy,target,colourSrgb,originalLinear,requestedLinear,adapterVersion,blender,scriptHashes,legacyAdapterDigest");
+  const v = blenderObject(input); blenderExact(v, "format,projectId,shotId,source,descriptorHash,blendSha256,inspectionDigest,semanticDigest,dependenciesDigest,protectedDigest,policy,target,colourSrgb,originalLinear,requestedLinear,adapterVersion,blender,scriptHashes,legacyAdapterDigest" + (Object.hasOwn(v, "aiProvenance") ? ",aiProvenance" : ""));
+  if (Object.hasOwn(v, "aiProvenance")) validateBlenderEditAiProvenance(v.aiProvenance);
   if (v.format !== "studio-blender-material-proposal-v1" || v.adapterVersion !== BLENDER_EDIT_ADAPTER) blenderFail(); validateAssetRef(v.source);
   for (const key of ["descriptorHash", "blendSha256", "inspectionDigest", "semanticDigest", "dependenciesDigest", "protectedDigest", "legacyAdapterDigest"]) blenderHash(v[key]);
   const policy = validateBlenderEditPolicy(v.policy), target = blenderObject(v.target); blenderExact(target, "targetId,materialName,nodeName,socketIdentifier,originalLinear,users,eligible,reason");

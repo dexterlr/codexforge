@@ -1,0 +1,25 @@
+.panel { display: grid; gap: 12px; min-width: 0; color: #dfebf1; }
+.panel h3, .panel h4, .panel p { margin: 0; }
+.panel p, .panel summary, .panel dd { overflow-wrap: anywhere; }
+.panel p { line-height: 1.55; }
+.panel label { display: grid; gap: 6px; font-weight: 600; min-width: 0; }
+.panel input:not([type="checkbox"]), .panel select, .panel textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 10px; color: #eef7fb; background: #071721; border: 1px solid #46616e; border-radius: 8px; font: inherit; }
+.panel textarea { min-height: 70px; resize: vertical; }
+.panel button { padding: 10px 12px; border: 1px solid #398f94; background: #125e64; color: #f3fbff; border-radius: 8px; font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.panel button:disabled, .panel input:disabled, .panel select:disabled, .panel textarea:disabled { opacity: .6; cursor: not-allowed; }
+.panel button:focus-visible, .panel input:focus-visible, .panel select:focus-visible, .panel textarea:focus-visible, .panel summary:focus-visible { outline: 3px solid #f3cc78; outline-offset: 3px; }
+.grid, .edit, .jobs, .job { display: grid; gap: 12px; min-width: 0; }
+.job, .edit { padding: 12px; border: 1px solid #355563; border-radius: 10px; background: #0b202d; }
+.hint { color: #b9ceda; font-size: .9rem; }
+.notice { padding: 10px; border-left: 3px solid #6bc7ca; background: #102e3a; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions > * { max-width: 100%; }
+.checkbox { display: flex !important; align-items: flex-start; gap: 10px !important; }
+.checkbox input { flex: 0 0 auto; margin-top: 4px; }
+.comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.comparison div { min-width: 0; padding: 10px; background: #061722; border-radius: 7px; }
+.comparison dt { color: #9fc2d0; margin-bottom: 6px; }
+.comparison dd { margin: 0; white-space: pre-wrap; }
+.exact { white-space: pre-wrap; }
+.preview { display: block; width: 100%; max-width: 640px; height: auto; border: 1px solid #46616e; }
+@media (max-width: 480px) { .comparison { grid-template-columns: minmax(0, 1fr); } .actions { flex-direction: column; } }

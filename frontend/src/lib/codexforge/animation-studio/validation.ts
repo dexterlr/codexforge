@@ -2,8 +2,10 @@ import {
   APPROVAL_GATES, ASSET_TYPES, ENGINE_IDS, EVENT_TYPES, JOB_STATES, PRODUCTION_METHODS,
 } from "./domain";
 import { resolveAssetPath } from "./workspace";
+import { REFERENCE_ADAPTER, validReferenceProvenance } from "./reference-image-contract";
 import { isLocalFootageAsset, validateLocalFootageAsset } from "./footage-contract";
 import { BLENDER_SOURCE_ADAPTER, validateBlenderSourceAssetShape } from "./blender-source-contract";
+import { PHOTOSHOP_SOURCE_ADAPTER, PHOTOSHOP_PREVIEW_ADAPTER, validatePhotoshopAssetShape } from "./photoshop-contract";
 import type {
   AdapterMetadata, AdapterRequest, AdapterResult, Approval, Asset, AssetRef, CapabilityObservation,
   Character, ContentHash, CostPolicy, CostRecord, Decision, EngineId, EntityKind, Environment,
@@ -273,8 +275,12 @@ const asset = checked(object<Asset>({
   if (value.sourcePath !== resolveAssetPath(value.projectId, value, value.assetType, value.contentHash)) fail(childPath(path, "sourcePath"), "ASSET_PATH", "Asset path must bind its canonical project, ID, version and content hash");
   if (value.approvalState === "APPROVED" && !["OWNED", "LICENSED", "PUBLIC_DOMAIN"].includes(value.rights.status)) fail(childPath(path, "rights"), "RIGHTS_APPROVAL", "Approved assets require cleared ownership or licensing");
   if (value.rights.status === "LICENSED" && (!value.rights.license || !value.rights.evidence)) fail(childPath(path, "rights"), "LICENSE_EVIDENCE", "Licensed assets require license and evidence records");
-  if (value.provenance.adapterMetadata?.adapterId === BLENDER_SOURCE_ADAPTER) {
+    if (value.provenance.adapterMetadata?.adapterId === REFERENCE_ADAPTER) {
+      if (!validReferenceProvenance(value)) fail(provenancePath, "REFERENCE_IMPORT_PROVENANCE", "Imported image references require exact original and fitted-copy records without generation or rights claims");
+    } else if (value.provenance.adapterMetadata?.adapterId === BLENDER_SOURCE_ADAPTER) {
     try { validateBlenderSourceAssetShape(value); } catch { fail(provenancePath, "BLENDER_SOURCE_PROVENANCE", "Native source descriptors require their exact document shape and no generation claim"); }
+  } else if ([PHOTOSHOP_SOURCE_ADAPTER, PHOTOSHOP_PREVIEW_ADAPTER].includes(value.provenance.adapterMetadata?.adapterId ?? "")) {
+    try { validatePhotoshopAssetShape(value); } catch { fail(provenancePath, "PHOTOSHOP_SOURCE_PROVENANCE", "Native Photoshop versions require exact source/job provenance without model or prompt claims"); }
   } else if (isLocalFootageAsset(value)) {
     try { validateLocalFootageAsset(value); } catch { fail(provenancePath, "LOCAL_IMPORT_PROVENANCE", "Local footage must have exact import provenance without generation claims"); }
   } else if (value.provenance.adapterMetadata !== null && (!value.provenance.jobId || !value.provenance.promptId)) fail(provenancePath, "GENERATION_PROVENANCE", "Generated assets require a job and prompt reference");

@@ -10,6 +10,9 @@ export const STUDIO_FOOTAGE_PROJECT_MAX_VERSIONS = 8;
 export const STUDIO_FOOTAGE_ADAPTER = "studio-local-footage-v1";
 /** Same qualified local chunk transport; a distinct server-render acquisition identity. */
 export const STUDIO_BLENDER_DERIVED_ADAPTER = "studio-blender-derived-video-v1";
+/** The unchanged native output is retained, but is not a qualified editorial source. */
+export const STUDIO_VIDEO_NATIVE_ADAPTER = "studio-comfyui-video-native-v1";
+export const STUDIO_VIDEO_DERIVED_ADAPTER = "studio-comfyui-video-v1";
 export const STUDIO_LOCAL_MEDIA_TECHNICAL_SCHEMA = "studio-qualified-local-media-v1";
 export const STUDIO_FOOTAGE_ENDPOINT = "/api/codexforge/animation-studio/footage";
 export const STUDIO_FOOTAGE_METADATA_HEADER = "X-CodexForge-Footage";
@@ -81,7 +84,9 @@ export function validateFootageImport(value: unknown): FootageImportInput {
 }
 export function footageImportMediaType(input: FootageImportInput): StudioLocalMediaKind { return input.mediaType ?? "VIDEO"; }
 export function isBlenderDerivedMediaAsset(asset: Asset): boolean { return asset.provenance.adapterMetadata?.adapterId === STUDIO_BLENDER_DERIVED_ADAPTER; }
-export function isLocalFootageAsset(asset: Asset): boolean { return asset.provenance.adapterMetadata?.adapterId === STUDIO_FOOTAGE_ADAPTER || isBlenderDerivedMediaAsset(asset); }
+export function isGeneratedVideoNativeAsset(asset: Asset): boolean { return asset.provenance.adapterMetadata?.adapterId === STUDIO_VIDEO_NATIVE_ADAPTER; }
+export function isGeneratedVideoDerivedAsset(asset: Asset): boolean { return asset.provenance.adapterMetadata?.adapterId === STUDIO_VIDEO_DERIVED_ADAPTER; }
+export function isLocalFootageAsset(asset: Asset): boolean { return asset.provenance.adapterMetadata?.adapterId === STUDIO_FOOTAGE_ADAPTER || isBlenderDerivedMediaAsset(asset) || isGeneratedVideoDerivedAsset(asset); }
 const HASH = /^[a-f0-9]{64}$/u;
 function boundedInteger(value: unknown, minimum: number, maximum: number): number {
   if (!Number.isSafeInteger(value) || Number(value) < minimum || Number(value) > maximum) return reject();
@@ -131,6 +136,12 @@ export function isQualifiedLocalMediaAsset(asset: Asset): boolean {
 }
 /** Called only after the canonical asset shape has been validated; no generation provenance is fabricated. */
 export function validateLocalFootageAsset(asset: Asset): void {
+  if (isGeneratedVideoDerivedAsset(asset)) {
+    const settings = asset.provenance.adapterMetadata!.settings;
+    if (asset.assetType !== "VIDEO" || asset.version !== 2 || settings.storage !== "studio-footage-chunks-v1" || settings.contentType !== "video/mp4" || positive(settings.byteLength) > 128 * 1024 * 1024) return reject("Only the separately qualified generated-video derivative is editorial media.");
+    validateTechnical(settings.technical, "VIDEO", "video/mp4");
+    return;
+  }
   if (isBlenderDerivedMediaAsset(asset)) return validateBlenderDerivedMediaAsset(asset);
   const p = asset.provenance, m = p.adapterMetadata;
   if (!m || !isLocalFootageAsset(asset) || (asset.assetType !== "VIDEO" && asset.assetType !== "AUDIO") || m.provider !== null || m.model !== null || m.providerJobId !== null || m.externalGenerationId !== null ||
@@ -172,7 +183,8 @@ export function localFootageStorageBinding(asset: Asset): FootageStorageBinding 
 }
 export function assertFootageCollection(assets: readonly Asset[]): void {
   const imported = assets.filter(isLocalFootageAsset);
-  if (imported.length > STUDIO_FOOTAGE_PROJECT_MAX_VERSIONS || imported.reduce((sum, asset) => sum + localFootageByteLength(asset), 0) > STUDIO_FOOTAGE_PROJECT_MAX_BYTES) {
+  const native = assets.filter(isGeneratedVideoNativeAsset);
+  if (imported.length + native.length > STUDIO_FOOTAGE_PROJECT_MAX_VERSIONS || imported.reduce((sum, asset) => sum + localFootageByteLength(asset), 0) + native.reduce((sum, asset) => sum + positive(asset.provenance.adapterMetadata!.settings.byteLength), 0) > STUDIO_FOOTAGE_PROJECT_MAX_BYTES) {
     throw new FootageValidationError("FOOTAGE_PROJECT_LIMIT", "This local project supports eight imported clip versions and 16 GiB total.");
   }
 }

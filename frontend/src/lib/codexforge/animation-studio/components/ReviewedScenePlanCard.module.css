@@ -1,0 +1,34 @@
+.card { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
+.card section, .card li, .card header { min-width: 0; }
+.baseline { min-width: 0; border-top: 1px solid #527884; padding-top: 12px; }
+.treatments { display: grid; gap: 8px; padding-left: 18px; }
+.treatments li { min-width: 0; overflow-wrap: anywhere; }
+.card h5 { margin: 0 0 6px; font-size: 1rem; }.card h6 { margin: 0 0 5px; font-size: .88rem; }
+.card p { margin: 5px 0; }.summary { font-size: .95rem; }.note { color: #bdd5dc; font-size: .78rem; }
+.boundary, .warning { border-left: 3px solid #e6ba6e; padding: 8px; background: #302c20; }.boundary { font-size: .78rem; }
+.status { color: #9ee2cb; font-weight: 600; }.list, .sources { display: grid; gap: 9px; padding-left: 22px; margin: 6px 0; }
+.list > li, .sources > li { padding: 8px; border: 1px solid #345765; border-radius: 6px; background: #0a202b; }
+.sources blockquote, .exact { white-space: pre-wrap; overflow-wrap: anywhere; }.sources blockquote { margin: 6px 0; padding: 6px 8px; border-left: 2px solid #719fa3; color: #f1f7f8; background: #071922; }
+.links a { color: #99eee4; text-decoration: underline; }.details { font-size: .75rem; }.details summary { cursor: pointer; padding: 5px 0; }
+.actions { display: grid; gap: 8px; }
+.card .check { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 7px; align-items: start; min-width: 0; font-size: .78rem; }
+.card .check input[type="checkbox"] { width: 18px; height: 18px; min-width: 0; max-width: 18px; margin: 2px 0 0; accent-color: #73d9cc; }
+.card button { min-height: 36px; max-width: 100%; white-space: normal; }
+.card :is(a, button, input, summary):focus-visible { outline: 3px solid #8af0e7; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .card *, .card *::before, .card *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+.editor { display: grid; gap: 12px; min-width: 0; border: 2px solid #8bd7cd; border-radius: 8px; padding: 12px; background: #0b2631; overflow-wrap: anywhere; }
+.editor fieldset { min-width: 0; margin: 0; padding: 10px; border: 1px solid #527884; border-radius: 6px; }
+.editor legend { font-weight: 700; max-width: 100%; }
+.editItem { display: grid; gap: 8px; min-width: 0; margin-block: 10px; padding-block: 10px; border-top: 1px solid #345765; }
+.field { display: grid; gap: 5px; min-width: 0; font-size: .86rem; }
+.field textarea, .field select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 9px; color: #eff8f8; background: #071c28; border: 1px solid #769aa5; border-radius: 6px; font: inherit; }
+.field textarea { resize: vertical; }
+.editButtons { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.editor button { min-height: 40px; max-width: 100%; white-space: normal; }
+.referencePicker { border: 1px solid #426775; border-radius: 6px; padding: 8px; min-width: 0; }
+.referencePicker summary { cursor: pointer; min-height: 28px; }
+.editor .referenceCheck, .editor .check { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; min-width: 0; padding-block: 5px; }
+.editor .referenceCheck input[type="checkbox"], .editor .check input[type="checkbox"] { width: 18px; height: 18px; min-width: 18px; max-width: 18px; margin: 3px 0 0; }
+.referenceCheck .exact { display: block; margin-block: 4px; color: #e1f0f2; }
+.editor :is(button, input, textarea, select, summary):focus-visible { outline: 3px solid #8af0e7; outline-offset: 3px; }
+@media (max-width: 480px) { .editor { padding: 8px; }.editor fieldset { padding: 8px; }.editButtons { flex-direction: column; } }

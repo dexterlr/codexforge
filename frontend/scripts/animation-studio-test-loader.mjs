@@ -46,6 +46,12 @@ export function createStudioTestLoader(frontendRoot) {
     const nativeRequire = Module.createRequire(file);
     item.require = specifier => {
       if (specifier === "server-only") return Object.freeze({});
+      // One shared production wire policy is used by the adapter and launcher's
+      // offline boundary. Load its real bytes; no arbitrary outside-source import.
+      if (specifier.startsWith(".") && path.resolve(path.dirname(file), specifier) === path.join(frontendRoot, "scripts", "animation-studio-local-ai.cjs")) return nativeRequire(path.join(frontendRoot, "scripts", "animation-studio-local-ai.cjs"));
+      if (specifier.startsWith(".") && path.resolve(path.dirname(file), specifier) === path.join(frontendRoot, "scripts", "animation-studio-local-image.cjs")) return nativeRequire(path.join(frontendRoot, "scripts", "animation-studio-local-image.cjs"));
+      if (specifier.startsWith(".") && path.resolve(path.dirname(file), specifier) === path.join(frontendRoot, "scripts", "animation-studio-local-video.cjs")) return nativeRequire(path.join(frontendRoot, "scripts", "animation-studio-local-video.cjs"));
+      if (specifier === "sharp" && ["image-generation-engine.server.ts","reference-image-import.server.ts"].some(name => file === path.join(sourceRoot,"lib","codexforge","animation-studio",name))) return nativeRequire("sharp");
       if (specifier.startsWith("@/") || specifier.startsWith(".")) return loadSource(resolveSource(specifier, file));
       if (!Module.isBuiltin(specifier)) throw new Error(`Unexpected runtime package import: ${specifier}`);
       return nativeRequire(specifier);

@@ -3,20 +3,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssetRef } from "../domain";
 import type { BlenderExecution, BlenderProgress, BlenderSourceDescriptor } from "../blender-source-contract";
 import type { BlenderEditExecution, BlenderMaterialInspection } from "../blender-edit-contract";
+import type { StudioChatSelection } from "../studio-chat-contract";
 import styles from "./BlenderSourcePanel.module.css";
 
 const ENDPOINT="/api/codexforge/animation-studio/blender";
 const HEADERS={"X-CodexForge-Animation-Studio":"local-operator-v1"};
-const EDIT_ACTIONS=["inspect-edit","prepare-edit","apply-edit","reconcile-edit"];
+const EDIT_ACTIONS=["inspect-edit","prepare-edit","apply-edit","reconcile-edit","ai-prepare"];
 type JobView={jobId:string;state:string;execution:BlenderExecution;progress:BlenderProgress|null;active:boolean;interrupted:boolean;outputs:AssetRef[];error:{code:string;message:string}|null};
 type EditJobView={jobId:string;state:string;execution:BlenderEditExecution;active:boolean;interrupted:boolean;outputs:AssetRef[];error:{code:string;message:string}|null};
 type MaterialReview={source:AssetRef;inspectionDigest:string;inspection:BlenderMaterialInspection};
-type State={projectId:string;shotId:string;projectRevision:number;enabled:boolean;unavailable:string|null;inspectionRecovery:boolean;editEnabled?:boolean;editUnavailable?:string|null;catalogue:{sourceId:string;label:string;version:number;lineage:string}[];sources:{assetId:string;version:number;descriptor:BlenderSourceDescriptor}[];jobs:JobView[];editJobs?:EditJobView[];previewMode:string};
-type Pending={key:string;body:Record<string,unknown>};
+export type MaterialAiStatus={configured:boolean;available:boolean;model:string|null;modelDigest?:string|null;reason:string|null;policy:{state:"unconfigured"|"ready"|"busy"|"exhausted"|"recovery-required"|"unavailable";maximum:number|null;used:number|null;remaining:number|null;reason:string|null}};
+type State={projectId:string;shotId:string;projectRevision:number;enabled:boolean;unavailable:string|null;inspectionRecovery:boolean;editEnabled?:boolean;editUnavailable?:string|null;materialAi?:MaterialAiStatus;catalogue:{sourceId:string;label:string;version:number;lineage:string}[];sources:{assetId:string;version:number;descriptor:BlenderSourceDescriptor}[];jobs:JobView[];editJobs?:EditJobView[];previewMode:string};
+type Pending={key:string;body:Record<string,unknown>;reviewedColourSrgb?:string};
 function retainedRequest(raw:string,projectId:string):Pending{
   if(new TextEncoder().encode(raw).length>32768)throw Error("Native recovery record exceeds its bound.");
   const value=JSON.parse(raw) as Pending;
-  if(!value||typeof value!=="object"||Object.keys(value).sort().join()!=="body,key"||typeof value.key!=="string"||!/^[a-zA-Z0-9_-]{8,128}$/u.test(value.key)||!value.body||typeof value.body!=="object"||Array.isArray(value.body)||value.body.projectId!==projectId||!["register","prepare","start","cancel","reconcile","reconcile-inspection","use-take","inspect-edit","prepare-edit","apply-edit","reconcile-edit"].includes(String(value.body.action))||typeof value.body.requestedAt!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value.body.requestedAt)||!Number.isFinite(Date.parse(value.body.requestedAt)))throw Error("Native recovery record is invalid.");
+  if(!value||typeof value!=="object"||!["body,key","body,key,reviewedColourSrgb"].includes(Object.keys(value).sort().join())||typeof value.key!=="string"||!/^[a-zA-Z0-9_-]{8,128}$/u.test(value.key)||!value.body||typeof value.body!=="object"||Array.isArray(value.body)||value.body.projectId!==projectId||!["register","prepare","start","cancel","reconcile","reconcile-inspection","use-take","inspect-edit","prepare-edit","apply-edit","reconcile-edit","ai-prepare"].includes(String(value.body.action))||typeof value.body.requestedAt!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(value.body.requestedAt)||!Number.isFinite(Date.parse(value.body.requestedAt))||(value.body.action==="ai-prepare"?!/^#[0-9A-F]{6}$/u.test(value.reviewedColourSrgb??""):value.reviewedColourSrgb!==undefined))throw Error("Native recovery record is invalid.");
   return value;
 }
 function validTakeReceipt(value:unknown):boolean{
@@ -24,14 +26,115 @@ function validTakeReceipt(value:unknown):boolean{
   const receipt=value as Record<string,unknown>;
   return Number.isSafeInteger(receipt.revision)&&Number(receipt.revision)>0&&typeof receipt.headDigest==="string"&&/^[a-f0-9]{64}$/u.test(receipt.headDigest)&&typeof receipt.takeId==="string"&&/^take_blender_[a-f0-9]{24}$/u.test(receipt.takeId);
 }
-type Props={projectId:string;shotId:string;compositionId:string;revision:number;headDigest:string;disabled:boolean;onBusyChange:(busy:boolean)=>void;onTakeUsed:()=>void};
-export function BlenderSourcePanel({projectId,shotId,compositionId,revision,headDigest,disabled,onBusyChange,onTakeUsed}:Props){
+export type StudioNativeChatContext={projectId:string;shotId:string;material:StudioChatSelection["material"];sourceName:string|null;materialName:string|null};
+type Props={projectId:string;shotId:string;compositionId:string;revision:number;headDigest:string;disabled:boolean;onBusyChange:(busy:boolean)=>void;onTakeUsed:()=>void;onChatContext?:(context:StudioNativeChatContext)=>void;chatRefreshToken?:number;chatOpenToken?:number;chatCompletedSource?:{assetId:string;version:number;token:number}|null};
+type AiSelection={projectId:string;shotId:string;assetId:string;version:number;sourceSha256:string;materialName:string;expectedProjectRevision:number;inspectionDigest:string;targetId:string};
+type AiReview={proposalId:string;proposalDigest:string;requestId:string;outcome:"proposal"|"clarification"|"unsupported";colourSrgb:string|null;explanation:string;source:{assetId:string;version:number;sha256:string};material:{targetId:string;name:string};currentColourSrgb:string;currentLinear:number[];state:"ready"|"clarification"|"unsupported"|"rejected"|"stale"|"submitted";provenance:{model:string;modelDigest:string;adapterId:string;requestDigest:string;responseDigest:string}};
+type AiProps={id:string;status?:MaterialAiStatus;disabled:boolean;selection:AiSelection|null;onBusyChange:(busy:boolean)=>void;onInvalidate:()=>void;onPrepare:(body:Record<string,unknown>,reviewedColourSrgb:string)=>boolean;onRefreshStatus?:()=>Promise<MaterialAiStatus|undefined>;request?:typeof fetch};
+const AI_HASH=/^[a-f0-9]{64}$/u,AI_COLOUR=/^#[0-9A-F]{6}$/u;
+function validMaterialAiStatus(value:MaterialAiStatus|undefined):value is MaterialAiStatus{
+  if(!value||typeof value.configured!=="boolean"||typeof value.available!=="boolean"||(value.model!==null&&(typeof value.model!=="string"||value.model.length>128))||(value.available&&!value.model)||(value.reason!==null&&(typeof value.reason!=="string"||value.reason.length>512))||!value.policy)return false;
+  const p=value.policy;
+  if(!["unconfigured","ready","busy","exhausted","recovery-required","unavailable"].includes(p.state)||(p.reason!==null&&(typeof p.reason!=="string"||p.reason.length>512)))return false;
+  if(!value.configured)return !value.available&&p.state==="unconfigured"&&p.maximum===null&&p.used===null&&p.remaining===null;
+  if(p.state==="unconfigured")return false;
+  if(p.used===null||p.remaining===null)return ["unavailable","recovery-required"].includes(p.state)&&p.used===null&&p.remaining===null&&(p.maximum===null||Number.isSafeInteger(p.maximum)&&Number(p.maximum)>=1&&Number(p.maximum)<=20);
+  return Number.isSafeInteger(p.maximum)&&Number(p.maximum)>=1&&Number(p.maximum)<=20&&Number.isSafeInteger(p.used)&&p.used>=0&&p.used<=Number(p.maximum)&&Number.isSafeInteger(p.remaining)&&p.remaining===Number(p.maximum)-p.used&&(p.state!=="ready"||p.remaining>0)&&(p.state!=="exhausted"||p.remaining===0);
+}
+function materialPolicyReason(status:MaterialAiStatus|undefined):string{
+  if(!validMaterialAiStatus(status))return "Planning allowance status is unavailable. Refresh status before requesting a new proposal; no allowance has been assumed.";
+  const p=status.policy;
+  if(p.state==="unconfigured")return "Local AI planning is not configured. Manual editing and rendering are unchanged.";
+  if(p.state==="busy")return "A planning request is in progress for this policy, possibly in another tab or project. No second request will be queued.";
+  if(p.state==="exhausted")return "The planning allowance is exhausted. No automatic renewal. Existing valid proposals, manual editing and rendering remain separate.";
+  if(p.state==="recovery-required")return "Planning recovery is required before another request. The admitted attempt remains counted; no automatic replay or reset will occur.";
+  if(p.state==="unavailable")return "The planning ledger is unavailable or could not be verified. New requests are blocked; no unused allowance has been assumed.";
+  return "";
+}
+function exactAiReview(value:unknown,selection:AiSelection,model:string|null):AiReview{
+  const v=value as AiReview;
+  if(!v||typeof v!=="object"||!AI_HASH.test(v.proposalId)||!AI_HASH.test(v.proposalDigest)||!AI_HASH.test(v.requestId)||v.source?.assetId!==selection.assetId||v.source.version!==selection.version||v.source.sha256!==selection.sourceSha256||v.material?.targetId!==selection.targetId||v.material.name!==selection.materialName||!AI_COLOUR.test(v.currentColourSrgb)||!Array.isArray(v.currentLinear)||v.currentLinear.length!==4||v.currentLinear.some(n=>typeof n!=="number"||!Number.isFinite(n)||n<0||n>1)||typeof v.explanation!=="string"||v.explanation.length>600||v.provenance?.model!==model||!AI_HASH.test(v.provenance.modelDigest)||!AI_HASH.test(v.provenance.requestDigest)||!AI_HASH.test(v.provenance.responseDigest)||typeof v.provenance.adapterId!=="string"||v.provenance.adapterId.length>96||!["proposal","clarification","unsupported"].includes(v.outcome)||(v.outcome==="proposal"?v.state!=="ready"||typeof v.colourSrgb!=="string"||!AI_COLOUR.test(v.colourSrgb):v.state!==v.outcome||v.colourSrgb!==null))throw Error("The response did not confirm this exact selected material. No approval is available.");
+  return v;
+}
+/** Planning only: no retained transcript, restored approval or automatic request. */
+export function MaterialProposalPanel({id,status,disabled,selection,onBusyChange,onInvalidate,onPrepare,onRefreshStatus,request=fetch}:AiProps){
+  const [instruction,setInstruction]=useState(""),[review,setReview]=useState<AiReview|null>(null),[approved,setApproved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const operation=useRef<AbortController|null>(null),generation=useRef(0),alive=useRef(true),busyRef=useRef(false);
+  const [statusRead,setStatusRead]=useState<{basis:MaterialAiStatus|undefined;value:MaterialAiStatus|undefined}|null>(null),[readingPolicy,setReadingPolicy]=useState(false);
+  const statusGeneration=useRef(0),readingPolicyRef=useRef(false);
+  const observedStatus=statusRead&&statusRead.basis===status?statusRead.value:status;
+  const currentStatus=validMaterialAiStatus(observedStatus)?observedStatus:undefined;
+  const policyReason=materialPolicyReason(currentStatus);
+  const policySummary=!currentStatus?"Local AI planning: allowance unavailable; usage and remaining attempts are unknown.":!currentStatus.configured?"Local AI planning: not configured.":currentStatus.policy.used===null?`Local AI planning: usage and remaining attempts unavailable.${currentStatus.policy.maximum===null?"":` Authorised maximum: ${currentStatus.policy.maximum}.`} No automatic renewal.`:`Local AI planning: ${currentStatus.policy.used} of ${currentStatus.policy.maximum} attempts used. ${currentStatus.policy.remaining} remaining. No automatic renewal.`;
+  useEffect(()=>{const requestGeneration=generation;alive.current=true;return()=>{alive.current=false;requestGeneration.current++;operation.current?.abort();};},[]);
+  useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false);},[busy,onBusyChange]);
+  const blockedReason=disabled?"Resolve the current editor or native operation first.":busy?"A proposal request is in progress. Wait for its response or cancel it before another proposal action.":"";
+  const proposalBlocked=readingPolicy||!!policyReason||currentStatus?.available!==true;
+  const reason=blockedReason||(readingPolicy?"Reading the saved planning allowance. No inference or allowance consumption is performed.":policyReason)||(!selection?"Choose an inspected, eligible material from an exact registered source version.":currentStatus?.available!==true?currentStatus?.reason||"Local AI unavailable on this runtime. Manual native editing is unchanged.":!instruction.trim()?"Describe one base-colour change for the selected material.":"Only the selected material's base colour can be proposed. Nothing is applied automatically.");
+  const reviewReason=blockedReason||"Review the exact proposed colour before approving preparation, or reject the proposal. Neither choice applies an edit.";
+  const prepareReason=blockedReason||(!approved?"Tick the approval checkbox for this exact proposed colour before preparing the native edit.":"Ready to prepare this exact approved colour. Applying the edit remains a separate action.");
+  async function refreshStatus(){
+    if(!onRefreshStatus)return;
+    const token=++statusGeneration.current;readingPolicyRef.current=true;setReadingPolicy(true);
+    try{const next=await onRefreshStatus();if(!validMaterialAiStatus(next))throw Error("Invalid planning status");if(alive.current&&statusGeneration.current===token)setStatusRead({basis:status,value:next});}
+    catch{if(alive.current&&statusGeneration.current===token)setStatusRead({basis:status,value:undefined});}
+    finally{if(alive.current&&statusGeneration.current===token){readingPolicyRef.current=false;setReadingPolicy(false);}}
+  }
+  function invalidate(){const interrupted=operation.current!==null;generation.current++;operation.current?.abort();operation.current=null;busyRef.current=false;setBusy(false);setReview(null);setApproved(false);setMessage("");onInvalidate();if(interrupted)void refreshStatus();}
+  function requestBody(action:string){if(!selection)return null;const {sourceSha256,materialName,...binding}=selection;void sourceSha256;void materialName;return {...binding,action,instruction,requestedAt:new Date().toISOString()};}
+  async function propose(){
+    if(disabled||busyRef.current||readingPolicyRef.current||proposalBlocked||!selection||!instruction.trim()||instruction.length>1000)return;
+    invalidate();const token=++generation.current,controller=new AbortController();operation.current=controller;busyRef.current=true;setBusy(true);setMessage("Requesting a local proposal. No native change, render or Take replacement has started.");
+    try{
+      const response=await request(ENDPOINT,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{...HEADERS,"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID()},body:JSON.stringify(requestBody("ai-propose")),signal:controller.signal});
+      const text=await response.text();if(new TextEncoder().encode(text).length>32768)throw Error("The proposal response exceeded its limit. Nothing was changed.");
+      const data=JSON.parse(text);if(!response.ok||data.ok!==true)throw Error(data.error?.message??"Local proposal failed. Nothing was changed and no retry was made.");
+      const next=exactAiReview(data.result,selection,currentStatus?.model??null);
+      if(!alive.current||generation.current!==token||controller.signal.aborted)return;
+      setReview(next);setMessage(next.outcome==="proposal"?"Proposal ready — not prepared or applied.":next.outcome==="clarification"?"Clarification needed — revise the instruction and request explicitly.":"Unsupported request — nothing was changed.");
+    }catch(cause){if(alive.current&&generation.current===token){setReview(null);setMessage(controller.signal.aborted?"Request cancelled. No approval is available; no retry will occur.":`Stale or invalid proposal: ${cause instanceof Error?cause.message:"No result has been assumed."}`);}}
+    finally{if(alive.current&&generation.current===token){operation.current=null;busyRef.current=false;setBusy(false);void refreshStatus();}}
+  }
+  async function reject(){
+    if(disabled||busyRef.current||!review||review.state!=="ready"||!selection)return;
+    const previous=review,token=++generation.current,controller=new AbortController();operation.current=controller;busyRef.current=true;setBusy(true);setApproved(false);setReview({...previous,state:"rejected"});onInvalidate();
+    try{
+      const response=await request(ENDPOINT,{method:"POST",cache:"no-store",credentials:"same-origin",headers:{...HEADERS,"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID()},body:JSON.stringify({...requestBody("ai-reject"),proposalId:previous.proposalId,proposalDigest:previous.proposalDigest}),signal:controller.signal});
+      const text=await response.text();if(new TextEncoder().encode(text).length>32768)throw Error("Response limit exceeded.");const data=JSON.parse(text);
+      if(!response.ok||data.ok!==true||data.result?.proposalId!==previous.proposalId||data.result.proposalDigest!==previous.proposalDigest||data.result.state!=="rejected")throw Error(data.error?.message??"The saved rejection could not be confirmed.");
+      if(alive.current&&generation.current===token)setMessage("Rejected. No native operation or version was created. Existing versions and Takes are unchanged.");
+    }catch(cause){if(alive.current&&generation.current===token)setMessage(`Proposal discarded here; server rejection unconfirmed. No approval remains in this panel. ${cause instanceof Error?cause.message:"No automatic retry."}`);}
+    finally{if(alive.current&&generation.current===token){operation.current=null;busyRef.current=false;setBusy(false);void refreshStatus();}}
+  }
+  function prepare(){if(disabled||busyRef.current||!approved||review?.state!=="ready"||review.outcome!=="proposal"||!review.colourSrgb||!selection)return;const body={...requestBody("ai-prepare"),proposalId:review.proposalId,proposalDigest:review.proposalDigest,approved:true};setApproved(false);if(onPrepare(body,review.colourSrgb)){setReview({...review,state:"submitted"});setMessage("Approval submitted for canonical preparation. Check the saved native-change receipt below; Apply remains separate.");}else setMessage("Preparation was not queued. Nothing was sent; review the native-action explanation and approve again only after it is resolved.");}
+  return <section className={styles.card} aria-labelledby={`${id}-heading`}>
+    <h4 id={`${id}-heading`}>Describe a material change</h4>
+    <p id={`${id}-policy`} role="status" aria-live="polite">{policySummary} {policyReason}</p>
+    <p id={`${id}-readiness`} className={styles.muted}>Model readiness: {currentStatus?.available?"ready":currentStatus?.configured?"unavailable":"not configured or not yet verified"}.{currentStatus?.configured&&currentStatus.available===false&&currentStatus.reason?` ${currentStatus.reason}`:""} Eligible native source/material: {selection?"selected":"not selected; choose and inspect a registered source separately"}.</p>
+    {onRefreshStatus&&<><button type="button" disabled={readingPolicy} aria-describedby={`${id}-policy-refresh`} onClick={()=>void refreshStatus()}>Refresh planning status</button><p id={`${id}-policy-refresh`}>{readingPolicy?"Reading saved policy status; no inference or allowance is consumed.":"Read the saved planning allowance and model readiness. This does not initialize, reset or renew the policy."}</p></>}
+    <p className={styles.muted}>Local planning model: {currentStatus?.model??"unavailable"}. Only the selected source reference, eligible material, current colour and your instruction leave this page for the local model on this machine. No .blend, textures, private paths or other project content are sent. No cloud fallback.</p>
+    <p id={`${id}-scope`}>One supported operation: selected material base colour. No geometry, animation, camera, screen, textures, shader changes or rendering. Suggested colours are choices for review, not verified Emerald brand colours.</p>
+    {selection&&<p className={styles.identity}>Selected: {selection.assetId} · version {selection.version} · {selection.materialName} · SHA-256 {selection.sourceSha256}</p>}
+    <label className={styles.field}>Material change instruction<textarea rows={3} maxLength={1000} value={instruction} disabled={disabled} aria-describedby={`${id}-scope ${id}-reason`} placeholder="Set this selected material to #2D6A4F." onChange={event=>{invalidate();setInstruction(event.target.value);}}/></label>
+    <p id={`${id}-reason`}>{reason}</p>
+    <div className={styles.actions}><button type="button" disabled={disabled||busy||proposalBlocked||!selection||!instruction.trim()} aria-describedby={`${id}-reason ${id}-policy ${id}-readiness`} onClick={()=>void propose()}>Request local colour proposal</button>{busy&&<button type="button" onClick={()=>{invalidate();setMessage("Request cancelled. Any admitted attempt remains counted. No approval remains and no request will retry automatically.");}}>Cancel proposal request</button>}</div>
+    {message&&<p role="status" aria-live="polite">{message}</p>}
+    {review&&<div className={styles.target}>
+      <p>{review.explanation}</p>
+      {review.colourSrgb&&<><div className={styles.swatches}><p><span className={styles.swatch} style={{backgroundColor:review.currentColourSrgb}} aria-hidden="true"/>Current: {review.currentColourSrgb}</p><p><span className={styles.swatch} style={{backgroundColor:review.colourSrgb}} aria-hidden="true"/>Proposed: {review.colourSrgb}</p></div><p>The original native version is preserved. {review.state==="ready"?"Approval below only prepares the existing native edit.":review.state==="submitted"?"Preparation was requested; check its saved receipt. No further proposal approval is available here.":review.state==="rejected"?"No approval is available for this rejected proposal.":"No approval is available for this proposal."} A separate Apply action creates a validated new version. Rendering and timeline replacement remain separate.</p></>}
+      <p className={styles.identity}>Proposal {review.proposalId} · model {review.provenance.model} · state {review.state}</p>
+      {review.state==="ready"&&<><p id={`${id}-review-reason`}>{reviewReason}</p><label className={styles.check}><input type="checkbox" checked={approved} disabled={disabled||busy} aria-describedby={`${id}-scope ${id}-review-reason`} onChange={event=>{setApproved(event.target.checked);onInvalidate();}}/>I approve this exact proposed colour for native-edit preparation.</label><p id={`${id}-prepare-reason`}>{prepareReason}</p><div className={styles.actions}><button type="button" disabled={disabled||busy||!approved} aria-describedby={`${id}-scope ${id}-prepare-reason`} onClick={prepare}>Prepare approved AI colour proposal</button><button type="button" disabled={disabled||busy} aria-describedby={`${id}-review-reason`} onClick={()=>void reject()}>Reject colour proposal</button></div></>}
+    </div>}
+  </section>;
+}
+export function BlenderSourcePanel({projectId,shotId,compositionId,revision,headDigest,disabled,onBusyChange,onTakeUsed,onChatContext,chatRefreshToken=0,chatOpenToken=0,chatCompletedSource=null}:Props){
   const [state,setState]=useState<State|null>(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[working,setWorking]=useState(false),[pending,setPending]=useState<Pending|null>(null);
   const [ready,setReady]=useState(false),[recoveryIssue,setRecoveryIssue]=useState("");
   const [sourceId,setSourceId]=useState(""),[assetKey,setAssetKey]=useState(""),[scene,setScene]=useState(""),[camera,setCamera]=useState(""),[start,setStart]=useState(76),[end,setEnd]=useState(150),[approval,setApproval]=useState("");
   const [preview,setPreview]=useState<AssetRef|null>(null);
   const [materialReview,setMaterialReview]=useState<MaterialReview|null>(null),[targetId,setTargetId]=useState(""),[colourSrgb,setColourSrgb]=useState("#D05030"),[editApproval,setEditApproval]=useState("");
   const [comparisonA,setComparisonA]=useState(""),[comparisonB,setComparisonB]=useState(""),[previewJobId,setPreviewJobId]=useState("");
+  const [aiBusy,setAiBusy]=useState(false);
   const active=useRef(false),mounted=useRef(false),pendingRef=useRef<Pending|null>(null);
   const dialogRef=useRef<HTMLDialogElement|null>(null),triggerRef=useRef<HTMLButtonElement|null>(null);
   const dialogId=`studio-native-plan-${projectId}`,boundaryId=`${dialogId}-boundary`,lockId=`${dialogId}-lock`;
@@ -54,8 +157,12 @@ export function BlenderSourcePanel({projectId,shotId,compositionId,revision,head
     catch{setRecoveryIssue("Native-request recovery could not be read. Nothing was submitted automatically. Keep the tab and resolve its retained browser storage.");setReady(true);}
     void refresh().catch(cause=>setError(cause instanceof Error?cause.message:"Native status unavailable."));
   },0);return()=>{mounted.current=false;window.clearTimeout(timer);};},[refresh,storageKey,projectId]);
-  useEffect(()=>{onBusyChange(!ready||!!recoveryIssue||working||running||!!pending);return()=>onBusyChange(false);},[ready,recoveryIssue,working,running,pending,onBusyChange]);
+  useEffect(()=>{onBusyChange(!ready||!!recoveryIssue||working||running||!!pending||aiBusy);return()=>onBusyChange(false);},[ready,recoveryIssue,working,running,pending,aiBusy,onBusyChange]);
   useEffect(()=>{if(!running)return;const timer=window.setInterval(()=>{if(!active.current)void refresh().catch(cause=>setError(cause instanceof Error?cause.message:"Status polling failed; no completion is assumed."));},2000);return()=>window.clearInterval(timer);},[running,refresh]);
+  useEffect(()=>{if(!chatRefreshToken)return;const timer=window.setTimeout(()=>{if(!active.current)void refresh().catch(cause=>setError(cause instanceof Error?cause.message:"Chat operation status could not be read."));},0);return()=>window.clearTimeout(timer);},[chatRefreshToken,refresh]);
+  useEffect(()=>{if(!chatOpenToken)return;const timer=window.setTimeout(()=>{if(dialogRef.current&&!dialogRef.current.open)dialogRef.current.showModal();},0);return()=>window.clearTimeout(timer);},[chatOpenToken]);
+  const completedSourceSeen=useRef(0);
+  useEffect(()=>{if(!chatCompletedSource||completedSourceSeen.current===chatCompletedSource.token)return;completedSourceSeen.current=chatCompletedSource.token;if(assetKey!==`${chatCompletedSource.assetId}:${chatCompletedSource.version}`)return;const timer=window.setTimeout(()=>{setMaterialReview(null);setTargetId("");setEditApproval("");setNotice("The chat's native edit saved a new version. The old material inspection is cleared. Choose and inspect the desired native version explicitly before another change; no source was silently retargeted.");},0);return()=>window.clearTimeout(timer);},[chatCompletedSource,assetKey]);
   const send=async(operation:Pending)=>{
     if(!ready||recoveryIssue||disabled||active.current||pendingRef.current&&pendingRef.current!==operation||EDIT_ACTIONS.includes(String(operation.body.action))&&!editReady)return;active.current=true;setWorking(true);setError("");setNotice("");
     try{
@@ -72,11 +179,11 @@ export function BlenderSourcePanel({projectId,shotId,compositionId,revision,head
         if(!exactSource||result?.source?.assetId!==operation.body.assetId||result?.source?.version!==operation.body.version||!/^[a-f0-9]{64}$/u.test(result?.inspectionDigest??"")||result?.inspection?.sourceSha256!==exactSource.descriptor.source.sha256||result.inspection.format!=="studio-blender-material-inspection-v1"||!Array.isArray(result.inspection.targets)||result.inspection.targets.length>256||result.inspection.targets.some(target=>!/^[a-f0-9]{64}$/u.test(target.targetId)||typeof target.eligible!=="boolean"||typeof target.materialName!=="string"||typeof target.nodeName!=="string"||typeof target.socketIdentifier!=="string"||(target.eligible?target.reason!==null:typeof target.reason!=="string")||((target.eligible||target.originalLinear!==null)&&(!Array.isArray(target.originalLinear)||target.originalLinear.length!==4||target.originalLinear.some(value=>typeof value!=="number"||!Number.isFinite(value)||value<0||value>1)))||!Array.isArray(target.users)||target.users.some(value=>typeof value!=="string")))throw Error("Material inspection did not confirm the exact source. Its request remains retained.");
         setMaterialReview(result);setTargetId("");
       }
-      if(operation.body.action==="prepare-edit"){
+      if(operation.body.action==="prepare-edit"||operation.body.action==="ai-prepare"){
         // Preparation returns the canonical StudioResult, not an unwrapped Job.
         // Keep the exact retry token unless both the saved receipt and its job agree.
         const receipt=data.result,job=receipt?.value,execution=job?.checkpoint?.blenderEdit as BlenderEditExecution|undefined;
-        if(receipt?.status!=="APPLIED"||receipt.code!=="BLENDER_EDIT_PREPARED"||!Number.isSafeInteger(receipt.revision)||receipt.revision!==Number(operation.body.expectedProjectRevision)+1||job?.type!=="EDIT"||job.projectId!==projectId||job.shotId!==operation.body.shotId||!/^(?:job_blender_edit_)[a-f0-9]{24}$/u.test(job.jobId??"")||job.state!=="QUEUED"||job.attempt!==0||execution?.format!=="studio-blender-material-execution-v1"||execution.phase!=="PREPARED"||execution.preparedRevision!==receipt.revision||!/^[a-f0-9]{64}$/u.test(execution.proposalDigest)||execution.proposal?.source?.assetId!==operation.body.assetId||execution.proposal.source.version!==operation.body.version||execution.proposal.inspectionDigest!==operation.body.inspectionDigest||execution.proposal.target?.targetId!==operation.body.targetId||execution.proposal.colourSrgb!==operation.body.colourSrgb)throw Error("The response did not confirm the exact prepared native change. Its request remains retained.");
+        if(receipt?.status!=="APPLIED"||receipt.code!=="BLENDER_EDIT_PREPARED"||!Number.isSafeInteger(receipt.revision)||receipt.revision!==Number(operation.body.expectedProjectRevision)+1||job?.type!=="EDIT"||job.projectId!==projectId||job.shotId!==operation.body.shotId||!/^(?:job_blender_edit_)[a-f0-9]{24}$/u.test(job.jobId??"")||job.state!=="QUEUED"||job.attempt!==0||execution?.format!=="studio-blender-material-execution-v1"||execution.phase!=="PREPARED"||execution.preparedRevision!==receipt.revision||!/^[a-f0-9]{64}$/u.test(execution.proposalDigest)||execution.proposal?.source?.assetId!==operation.body.assetId||execution.proposal.source.version!==operation.body.version||execution.proposal.inspectionDigest!==operation.body.inspectionDigest||execution.proposal.target?.targetId!==operation.body.targetId||(operation.body.action==="prepare-edit"?execution.proposal.colourSrgb!==operation.body.colourSrgb:execution.proposal.colourSrgb!==operation.reviewedColourSrgb||execution.proposal.aiProvenance?.proposalId!==operation.body.proposalId||execution.proposal.aiProvenance?.proposalDigest!==operation.body.proposalDigest||execution.proposal.aiProvenance?.validation!=="VALIDATED_SELECTED_BASE_COLOUR"))throw Error("The response did not confirm the exact prepared native change. Its request remains retained.");
       }
       if(operation.body.action==="apply-edit"&&(data.result?.jobId!==operation.body.jobId||typeof data.result?.started!=="boolean"))throw Error("The response did not confirm this native-edit job. Its request remains retained.");
       const nativeEditAction=EDIT_ACTIONS.includes(String(operation.body.action));
@@ -93,21 +200,23 @@ export function BlenderSourcePanel({projectId,shotId,compositionId,revision,head
         const item=next.sources.find(row=>row.descriptor.catalogueId===operation.body.sourceId);
         if(item){setAssetKey(`${item.assetId}:${item.version}`);const first=(item.descriptor.inspection.scenes as {name:string;cameras:string[];activeCamera?:string}[])[0];setScene(first.name);setCamera(first.activeCamera??first.cameras[0]??"");}
       }
-      setNotice(operation.body.action==="inspect-edit"?"Exact material inspection received. Choose an eligible target; no material has been changed.":operation.body.action==="prepare-edit"?"Native change prepared, not applied. Review the exact colour conversion and approve the new version separately.":operation.body.action==="apply-edit"?"Native edit started. A new source is available only after save, reopen and semantic verification; no render or timeline replacement was requested.":operation.body.action==="start"?"Exact Start recorded. Progress comes from the owned local process; no provider is contacted.":operation.body.action==="use-take"?"The validated result is now an alternative Take. Add it as a layer with the existing Add a layer controls; that placement supports Undo/Redo. No existing selection was replaced.":operation.body.action==="prepare"?"Exact plan saved. Blender has not started. Review it and explicitly approve Start below.":"Saved native state confirmed.");
+      setNotice(operation.body.action==="inspect-edit"?"Exact material inspection received. Choose an eligible target; no material has been changed.":["prepare-edit","ai-prepare"].includes(String(operation.body.action))?"Native change prepared, not applied. Review the exact colour conversion and approve the new version separately.":operation.body.action==="apply-edit"?"Native edit started. A new source is available only after save, reopen and semantic verification; no render or timeline replacement was requested.":operation.body.action==="start"?"Exact Start recorded. Progress comes from the owned local process; no provider is contacted.":operation.body.action==="use-take"?"The validated result is now an alternative Take. Add it as a layer with the existing Add a layer controls; that placement supports Undo/Redo. No existing selection was replaced.":operation.body.action==="prepare"?"Exact plan saved. Blender has not started. Review it and explicitly approve Start below.":"Saved native state confirmed.");
     }catch(cause){setError(cause instanceof Error?cause.message:"Request interrupted. Its exact token is retained; nothing will retry automatically.");}
     finally{active.current=false;if(mounted.current)setWorking(false);}
   };
-  function act(body:Record<string,unknown>){
-    if(!ready||recoveryIssue||active.current||pendingRef.current||disabled||EDIT_ACTIONS.includes(String(body.action))&&!editReady||running&&!["cancel","reconcile","reconcile-edit"].includes(String(body.action)))return;
-    try{const operation={key:crypto.randomUUID(),body:{...body,projectId,requestedAt:new Date().toISOString()}};sessionStorage.setItem(storageKey,JSON.stringify(operation));pendingRef.current=operation;setPending(operation);void send(operation);}
-    catch{setError("The browser could not retain an exact request token. Nothing was sent.");}
+  function act(body:Record<string,unknown>,reviewedColourSrgb?:string):boolean{
+    if(!ready||recoveryIssue||active.current||pendingRef.current||disabled||aiBusy||EDIT_ACTIONS.includes(String(body.action))&&!editReady||running&&!["cancel","reconcile","reconcile-edit"].includes(String(body.action))||(body.action==="ai-prepare"&&!AI_COLOUR.test(reviewedColourSrgb??"")))return false;
+    try{const operation={key:crypto.randomUUID(),body:{...body,projectId,requestedAt:new Date().toISOString()},...(body.action==="ai-prepare"?{reviewedColourSrgb}:{})};sessionStorage.setItem(storageKey,JSON.stringify(operation));pendingRef.current=operation;setPending(operation);void send(operation);return true;}
+    catch{setError("The browser could not retain an exact request token. Nothing was sent.");return false;}
   }
-  const locked=disabled||!ready||!!recoveryIssue||working||!!pending;
+  const locked=disabled||!ready||!!recoveryIssue||working||!!pending||aiBusy;
   const blockedReason=disabled?"Finish or resolve the editor/export activity before a native action.":!ready?"Reading retained native-request state before enabling actions.":recoveryIssue?recoveryIssue:working?"A native request is being confirmed. Wait for its saved response.":pending?"Resolve the retained exact request before another native action.":running?"An owned Blender operation is active. Wait for its confirmed outcome; rendering has a separate explicit cancel action.":!state?.enabled?state?.unavailable??"Reading native readiness…":"";
   const prepareReason=blockedReason||(!chosen?"Choose a registered source before preparing a preview.":!selectedScene||!camera?"Choose a recorded scene and camera.":!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<start||end-start>=75||start<selectedScene.frameStart||end>selectedScene.frameEnd?"Choose an inclusive range of 1–75 whole frames within the recorded scene range.":"");
   const selectSource=(value:string)=>{setAssetKey(value);const source=state?.sources.find(item=>`${item.assetId}:${item.version}`===value),first=(source?.descriptor.inspection.scenes as typeof scenes|undefined)?.[0];setScene(first?.name??"");setCamera(first?.activeCamera??first?.cameras[0]??"");setApproval("");setEditApproval("");setMaterialReview(null);setTargetId("");};
   const currentInspection=materialReview&&chosen&&materialReview.source.assetId===chosen.assetId&&materialReview.source.version===chosen.version&&materialReview.inspection.sourceSha256===chosen.descriptor.source.sha256?materialReview:null;
   const selectedTarget=currentInspection?.inspection.targets.find(target=>target.targetId===targetId);
+  const chatContext=JSON.stringify({projectId,shotId,material:state&&chosen&&currentInspection&&selectedTarget?.eligible?{assetId:chosen.assetId,version:chosen.version,expectedProjectRevision:state.projectRevision,inspectionDigest:currentInspection.inspectionDigest,targetId:selectedTarget.targetId}:null,sourceName:chosen?.descriptor.label??null,materialName:selectedTarget?.materialName??null});
+  useEffect(()=>{onChatContext?.(JSON.parse(chatContext) as StudioNativeChatContext);},[chatContext,onChatContext]);
   const editReason=blockedReason||editUnavailableReason||(!chosen?"Choose a registered source version to inspect.":!currentInspection?"Inspect this exact source before choosing a material.":!selectedTarget?"Select an inspected material.":!selectedTarget.eligible?selectedTarget.reason??"This target is not supported.":!/^#[0-9a-fA-F]{6}$/u.test(colourSrgb)?"Enter a six-digit display-sRGB colour, such as #D05030.":"");
   const completedJobs=state?.jobs.filter(job=>job.execution.phase==="COMPLETED"&&job.outputs[0])??[];
   const previewJob=completedJobs.find(job=>job.jobId===previewJobId);
@@ -123,7 +232,7 @@ export function BlenderSourcePanel({projectId,shotId,compositionId,revision,head
       <header className={styles.header}><h2 id={`${dialogId}-heading`}>Native Blender preview plan</h2><button type="button" onClick={()=>dialogRef.current?.close()}>Close Blender plan</button></header>
       <div className={styles.body}>
     <p>Preview an approved local .blend, or prepare one supported material base-colour edit as a new native version. Saving a version, rendering it and using its video as a Take are separate explicit actions. Native rig and animation remain editable; unrestricted Blender editing is not available.</p>
-    <p className={styles.muted}>Local execution only · maximum 75 frames · 1280×720 at 25 fps · video only. No cloud/model generation. Opening or closing this plan does not start, cancel or retry work.</p>
+    <p className={styles.muted}>Local execution only · maximum 75 preview frames · 1280×720 at 25 fps · video only. Optional local AI proposes one material colour; it cannot generate media or start Blender. No cloud fallback. Opening or closing this plan does not start, cancel or retry work.</p>
     {error&&<p role="alert" className={styles.error}>{error}</p>}{recoveryIssue&&<p role="alert" className={styles.error}>{recoveryIssue}</p>}{notice&&<p role="status">{notice}</p>}
     {pending&&<div className={styles.warning}><p>An exact native request is retained. No automatic retry will occur.</p>{pendingEditUnavailable&&<p id={`${dialogId}-pending-edit`}>{editUnavailableReason} The exact request remains retained; refresh status after the runtime capability is restored.</p>}<button disabled={!ready||!!recoveryIssue||working||disabled||pendingEditUnavailable} aria-describedby={pendingEditUnavailable?`${dialogId}-pending-edit`:undefined} onClick={()=>void send(pending)}>Check by retrying exact native request</button></div>}
     <button type="button" disabled={working} onClick={()=>void refresh().catch(cause=>setError(String(cause)))}>Refresh native status</button>
@@ -179,6 +288,7 @@ export function BlenderSourcePanel({projectId,shotId,compositionId,revision,head
         <p id={`${dialogId}-edit-reason`} className={styles.wide}>{editReason||"Preparing records a source-bound change summary only. It does not apply the edit or render."}</p>
         <button type="button" disabled={!!editReason} aria-describedby={`${dialogId}-edit-reason`} onClick={()=>state&&chosen&&currentInspection&&selectedTarget?.eligible&&act({action:"prepare-edit",shotId,assetId:chosen.assetId,version:chosen.version,expectedProjectRevision:state.projectRevision,inspectionDigest:currentInspection.inspectionDigest,targetId:selectedTarget.targetId,colourSrgb:colourSrgb.toUpperCase()})}>Prepare native colour change</button>
       </fieldset>
+      <MaterialProposalPanel key={`${projectId}:${shotId}:${assetKey}:${targetId}:${currentInspection?.inspectionDigest??""}:${state?.projectRevision??0}`} id={`${dialogId}-ai`} status={state?.materialAi} disabled={disabled||!ready||!!recoveryIssue||working||!!pending||running||!editReady} selection={state&&chosen&&currentInspection&&selectedTarget?.eligible?{projectId,shotId,assetId:chosen.assetId,version:chosen.version,sourceSha256:chosen.descriptor.source.sha256,materialName:selectedTarget.materialName,expectedProjectRevision:state.projectRevision,inspectionDigest:currentInspection.inspectionDigest,targetId:selectedTarget.targetId}:null} onBusyChange={setAiBusy} onInvalidate={()=>setEditApproval("")} onPrepare={(body,reviewedColour)=>act(body,reviewedColour)} onRefreshStatus={async()=>{const next=await refresh();return next.materialAi;}}/>
       {state?.editJobs?.slice().reverse().map(job=>{
         const execution=job.execution,proposal=execution.proposal,source=state.sources.find(item=>item.assetId===proposal.source.assetId&&item.version===proposal.source.version),newSource=state.sources.find(item=>item.assetId===execution.source?.assetId&&item.version===execution.source?.version);
         const applyReason=blockedReason||editUnavailableReason||(!source?"The proposal's exact source is unavailable.":editApproval!==execution.proposalDigest?"Tick approval for this exact saved native change.":"Ready to create a new native version. The original and older versions are retained.");

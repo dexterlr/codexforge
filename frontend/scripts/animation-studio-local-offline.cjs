@@ -10,9 +10,11 @@ const tls = require("node:tls");
 
 const denialLog = process.env.CODEXFORGE_LOCAL_NETWORK_DENIAL_LOG;
 const maximumLogBytes = Number(process.env.CODEXFORGE_LOCAL_MAX_LOG_BYTES);
+const serverPort = Number(process.env.CODEXFORGE_LOCAL_SERVER_PORT ?? "3379");
 if (typeof denialLog !== "string" || !require("node:path").isAbsolute(denialLog) || !Number.isSafeInteger(maximumLogBytes) || maximumLogBytes < 64 * 1024 || maximumLogBytes > 32 * 1024 * 1024) {
   throw new Error("The local Studio offline boundary is not configured exactly.");
 }
+if (!Number.isInteger(serverPort) || !(serverPort === 3379 || serverPort >= 3390 && serverPort <= 3399)) throw new Error("The local Studio loopback port is outside the qualified boundary.");
 
 function record(label) {
   const line = Buffer.from(`${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, label })}\n`, "utf8");
@@ -31,7 +33,7 @@ function local(host) {
 }
 
 function allowed(host, port) {
-  return local(host) && Number(port) === 3379;
+  return local(host) && Number(port) === serverPort;
 }
 
 const originalConnect = net.Socket.prototype.connect;
@@ -98,3 +100,42 @@ if (typeof originalFetch === "function") {
   };
 }
 if (globalThis.WebSocket) globalThis.WebSocket = class { constructor() { deny("WebSocket"); } };
+
+// The model port is deliberately absent from allowed(). Only this exact bounded
+// request capability can create its own single-use socket after wire validation.
+if (process.env.CODEXFORGE_STUDIO_MATERIAL_AI_CONFIG !== undefined) {
+  const policy = require("./animation-studio-local-ai.cjs");
+  const configuration = JSON.parse(process.env.CODEXFORGE_STUDIO_MATERIAL_AI_CONFIG);
+  policy.installCapability(configuration, { request: originalHttpRequest, connect: originalConnect });
+}
+
+// Separate, default-off reviewed-scene profile. It cannot replace the personal
+// material/chat model or lend its allowance to another operation.
+if (process.env.CODEXFORGE_STUDIO_SCENE_PLAN_AI_CONFIG !== undefined) {
+  const policy = require("./animation-studio-local-ai.cjs");
+  const configuration = JSON.parse(process.env.CODEXFORGE_STUDIO_SCENE_PLAN_AI_CONFIG);
+  policy.installScenePlanCapability(configuration, { request: originalHttpRequest, connect: originalConnect });
+}
+
+// Optional supervised treatment has its own exact model, private endpoint and
+// isolated allowance. This does not enable automatic planning or personal AI.
+if (process.env.CODEXFORGE_STUDIO_SCENE_TREATMENT_AI_CONFIG !== undefined) {
+  const policy = require("./animation-studio-local-ai.cjs");
+  const configuration = JSON.parse(process.env.CODEXFORGE_STUDIO_SCENE_TREATMENT_AI_CONFIG);
+  policy.installSceneTreatmentCapability(configuration, { request: originalHttpRequest, connect: originalConnect });
+}
+
+// The image engine is likewise absent from allowed(). Only the fixed reviewed
+// graph/request capability can contact its exact hash-bound loopback endpoint.
+if (process.env.CODEXFORGE_STUDIO_IMAGE_CONFIG_PATH !== undefined || process.env.CODEXFORGE_STUDIO_IMAGE_CONFIG_SHA256 !== undefined) {
+  const image = require("./animation-studio-local-image.cjs");
+  const configuration = image.readConfigurationFile(process.env.CODEXFORGE_STUDIO_IMAGE_CONFIG_PATH, process.env.CODEXFORGE_STUDIO_IMAGE_CONFIG_SHA256);
+  image.installCapability(configuration, { request: originalHttpRequest, connect: originalConnect });
+}
+
+// Video gets a separate exact graph capability, never a general network exception.
+if (process.env.CODEXFORGE_STUDIO_VIDEO_CONFIG_PATH !== undefined || process.env.CODEXFORGE_STUDIO_VIDEO_CONFIG_SHA256 !== undefined) {
+  const video = require("./animation-studio-local-video.cjs");
+  const configuration = video.readConfigurationFile(process.env.CODEXFORGE_STUDIO_VIDEO_CONFIG_PATH, process.env.CODEXFORGE_STUDIO_VIDEO_CONFIG_SHA256);
+  video.installCapability(configuration, { request: originalHttpRequest, connect: originalConnect });
+}

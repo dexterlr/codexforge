@@ -6,6 +6,7 @@ import { BlenderBoundaryError } from "./blender-source-config.server";
 import { BlenderSourceError } from "./blender-source-contract";
 import { BlenderAdapterError } from "./blender-adapter.server";
 import type { StudioId } from "./domain";
+import type { MaterialProposalAction } from "./material-proposal-service.server";
 
 export type BlenderAction = {
   action: "register"; projectId: StudioId<"project">; shotId: StudioId<"shot">; expectedProjectRevision: number; sourceId: string; requestedAt: string;
@@ -16,7 +17,8 @@ export type BlenderAction = {
   | { action: "inspect-edit"; projectId: StudioId<"project">; shotId: StudioId<"shot">; assetId: StudioId<"asset">; version: number; requestedAt: string }
   | { action: "prepare-edit"; projectId: StudioId<"project">; shotId: StudioId<"shot">; assetId: StudioId<"asset">; version: number; expectedProjectRevision: number; inspectionDigest: string; targetId: string; colourSrgb: string; requestedAt: string }
   | { action: "apply-edit"; projectId: StudioId<"project">; jobId: StudioId<"job">; proposalDigest: string; approved: true; requestedAt: string }
-  | { action: "reconcile-edit"; projectId: StudioId<"project">; jobId: StudioId<"job">; proposalDigest: string; requestedAt: string };
+  | { action: "reconcile-edit"; projectId: StudioId<"project">; jobId: StudioId<"job">; proposalDigest: string; requestedAt: string }
+  | MaterialProposalAction;
 const invalid = (): never => { throw new OperatorHttpError(400, "invalid_blender_request", "Use only the supported native-source controls and exact saved identities. No arbitrary path or script is accepted."); };
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== "object" || Array.isArray(value)) return invalid(); return value as Record<string, unknown>; }
 function id(value: unknown, kind: "project" | "shot" | "asset" | "job") { try { assertStudioId(value, kind); } catch { return invalid(); } }
@@ -27,7 +29,13 @@ export function validateBlenderAction(value: unknown): BlenderAction {
   const v = object(value); id(v.projectId, "project");
   if (typeof v.requestedAt !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/u.test(v.requestedAt) || !Number.isFinite(Date.parse(v.requestedAt)) || new Date(v.requestedAt).toISOString() !== v.requestedAt) invalid();
   let fields = "action,projectId,requestedAt";
-  if (v.action === "register") {
+  if (["ai-propose", "ai-reject", "ai-prepare"].includes(String(v.action))) {
+    fields += ",shotId,assetId,version,expectedProjectRevision,inspectionDigest,targetId,instruction";
+    id(v.shotId, "shot"); id(v.assetId, "asset"); revision(v.version); revision(v.expectedProjectRevision); hash(v.inspectionDigest); hash(v.targetId);
+    if (typeof v.instruction !== "string" || !v.instruction.trim() || v.instruction.length > 2048 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(v.instruction)) invalid();
+    if (v.action !== "ai-propose") { fields += ",proposalId,proposalDigest"; hash(v.proposalId); hash(v.proposalDigest); }
+    if (v.action === "ai-prepare") { fields += ",approved"; if (v.approved !== true) invalid(); }
+  } else if (v.action === "register") {
     fields += ",shotId,expectedProjectRevision,sourceId"; id(v.shotId, "shot"); revision(v.expectedProjectRevision);
     if (typeof v.sourceId !== "string" || !/^[a-z0-9][a-z0-9-]{0,79}$/u.test(v.sourceId)) invalid();
   } else if (v.action === "prepare") {
@@ -66,7 +74,7 @@ const response = (data: unknown, status=200) => Response.json(data,{status,heade
 export function createStudioBlenderHandler(options: {
   enabled: boolean; listeners?: () => readonly string[] | null;
   inspect: (projectId: StudioId<"project">,shotId: StudioId<"shot">) => unknown | Promise<unknown>;
-  execute: (action: BlenderAction,key: string) => unknown | Promise<unknown>;
+  execute: (action: BlenderAction,key: string, signal?: AbortSignal) => unknown | Promise<unknown>;
 }) {
   return async (request: Request): Promise<Response> => {
     try {
@@ -81,7 +89,7 @@ export function createStudioBlenderHandler(options: {
       if(url.search) invalid();
       const key=request.headers.get("Idempotency-Key");if(!key || !/^[a-zA-Z0-9_-]{8,128}$/u.test(key))invalid();
       const input=await body(request); if(request.signal.aborted)invalid();
-      return response({ok:true,result:await options.execute(input,key!)});
+      return response({ok:true,result:await options.execute(input,key!,request.signal)});
     } catch(error) {
       if(error instanceof BlenderBoundaryError || error instanceof BlenderSourceError || error instanceof BlenderAdapterError) return response({ok:false,error:{code:error.code,message:error.message}},409);
       return studioOperatorFailureResponse(error);

@@ -35,6 +35,9 @@
 .catalogue, .layerInspector, .exportPanel { scrollbar-gutter: stable; }
 .catalogue { grid-area: catalogue; }
 .layerInspector, .exportPanel { grid-area: inspector; }
+.chatPanel { grid-area: inspector; min-width: 0; min-height: 0; border: 1px solid #35515f; border-radius: 9px; background: #091824; padding: 8px; overflow: auto; }
+.grid[data-chat-open=true] { grid-template-columns: 160px minmax(0, 1fr) minmax(300px, 350px); }
+.grid[data-chat-open=true][data-catalogue-open=false] { grid-template-columns: minmax(0, 1fr) minmax(300px, 350px); }
 .centre { grid-area: viewer; }
 .timeline { grid-area: timeline; padding: 0; }
 .layerInspector > *, .catalogue > *, .exportPanel > * { margin-bottom: 7px; }
@@ -91,3 +94,5 @@
 @media (max-width: 900px) { .editor { flex: none; height: auto; min-height: 0; } .grid, .grid[data-catalogue-open=false] { flex: none; height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "feedback" "viewer" "timeline" "inspector" "catalogue"; } .centre { min-height: 0; } .centre > section { height: auto; } .centre [data-preview-stage] { container-type: inline-size; flex: none; } .centre [data-preview-picture] { width: 100%; } .centre > section > video { height: auto; flex: none; } .centre [data-preview-details] { max-height: none; } .layerInspector, .exportPanel, .catalogue { max-height: 430px; } .timeline { height: 300px; } .timeline [data-timeline-toolbar] details[open] { max-height: 180px; } .selectionBar > div:not(.modeBar), .editor .selectionBar label { flex-basis: 100%; max-width: none; } .editor .selectionBar label { display: grid; } .modeBar { flex: 1 1 100%; } .modeBar span { flex-basis: 100%; } .technical { margin-left: 0; } .feedback, .renderFeedback { max-height: none; } }
 @media (max-width: 600px) { .editor { padding: 6px; } .editor .toolbar button, .editor .selectionBar button, .editor [data-preview-toolbar] button { min-height: 40px; } .modeBar button { flex: 1; } .timeline { height: 340px; } .timeline [data-timeline-ruler-strip], .timeline [data-timeline-scroll] > div { grid-template-columns: 112px minmax(0, 1fr); } .timeline [data-timeline-toolbar] { gap: 4px 8px; } }
 @media (prefers-reduced-motion: reduce) { .editor *, .editor *::before, .editor *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+@media (max-width: 1100px) and (min-width: 901px) { .grid[data-chat-open=true], .grid[data-chat-open=true][data-catalogue-open=false] { grid-template-columns: minmax(0, 1fr) 310px; } .grid[data-catalogue-open=true] .chatPanel { display: none; } }
+@media (max-width: 900px) { .grid[data-chat-open=true], .grid[data-chat-open=true][data-catalogue-open=false] { grid-template-columns: minmax(0, 1fr); }.chatPanel { max-height: 780px; } }

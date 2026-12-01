@@ -4,6 +4,11 @@
 .studio h1 { font-size: clamp(2rem, 4vw, 3rem); letter-spacing: -.045em; line-height: 1.16; margin: 8px 0 14px; }
 .studio h2 { font-size: 1.25rem; line-height: 1.4; }
 .studio h3 { font-size: 1rem; }
+.planningGuide nav { display: grid; gap: .5rem; }
+.planningGuide ol { display: grid; gap: .4rem; margin: 0; padding-inline-start: 1.5rem; list-style: decimal; }
+.planningGuide a, .studio a[href^="#project-scene-planning-"] { color: #91ece4; text-decoration: underline; text-underline-offset: .15em; }
+.planningGuide a:focus-visible, .studio :is(h4,section)[tabindex="-1"]:focus-visible { outline: 3px solid #77e4df; outline-offset: 3px; }
+.planningGuide summary { cursor: pointer; }
 .studio button, .studio input, .studio textarea { font: inherit; }
 .studio button { cursor: pointer; border: 1px solid #287e80; background: #105b60; color: #f0ffff; border-radius: 10px; padding: 10px 16px; font-weight: 650; text-align: center; }
 .studio button:hover:not(:disabled) { background: #177278; }
