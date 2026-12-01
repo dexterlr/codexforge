@@ -1,5 +1,16 @@
 ﻿# CodexForge Frontend
 
+## Check Animation Studio locally
+
+From the `frontend` directory on Windows, run:
+
+```powershell
+npm ci
+npm run test:studio:offline
+```
+
+The suite uses fictional inputs to check scene planning, treatments, reference imports, image generation, video generation, and media timing. It runs without a GPU, provider accounts, or a running Studio. The development and production npm commands listen on this PC’s loopback address by default.
+
 ## Current State
 Current checkpoint: Highest detected phase: 4073. Latest completed batch: 4042-4073 - Jarvis Video Studio Release Candidate. Jarvis Video Studio Release Candidate is the current frontend-safe premium /jarvis-video workspace. It remains release candidate only, review-only, backend-only, no-generation, no-persistence, no-execution, approval-required, disabled by default, and execution-blocked.
 
