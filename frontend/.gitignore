@@ -78,6 +78,8 @@ _codexforge-backups/
 
 # CodexForge local runtime state
 .codexforge/
+/.codexforge-brain-context.md
+/.codexforge-brain-context-*.tmp
 
 # Local patch bundles and agent scratch state
 unpushed-patches/

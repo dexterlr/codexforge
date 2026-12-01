@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import chat from "@/lib/codexforge/jarvis-chat/components/JarvisChatPanel.module.css";
 import { assessPracticeBuy } from "@/lib/codexforge/trading-research/practice-strategy-client";
 import styles from "./TradingPracticePanel.module.css";
+import text from "./TradingText.module.css";
 
 type Intent = { requestId: string; ticker: string; quantity: number; limitPrice: number };
 type PracticeOrder = Omit<Intent, "requestId"> & {
@@ -174,25 +175,25 @@ export function TradingPracticePanel() {
   }
 
   return (
-    <section className={chat.panel} aria-labelledby="practice-title">
+    <section className={`${chat.panel} ${text.reading}`} aria-labelledby="practice-title">
       <header className={chat.panelHeader}>
         <div>
           <h2 id="practice-title" className={chat.panelTitle}>Trading 212 practice orders</h2>
-          <p className={chat.panelSummary}>Set a GBP buy limit using virtual funds. Trading 212 can fill the order at your limit or lower until its DAY expiry, including after you close Jarvis.</p>
+          {status?.configured && <p className={chat.panelSummary}>Set a GBP buy limit using virtual funds. Trading 212 can fill the order at your limit or lower until its DAY expiry, including after you close Jarvis.</p>}
         </div>
         <button type="button" className={chat.secondaryButton} disabled={loading || busy} onClick={() => void refresh()}>Refresh account</button>
       </header>
       {loading && <p role="status" className={chat.fieldHelp}>Loading practice account…</p>}
       {status && <>
-        <p className={chat.fieldHelp}>Of the {pounds(status.allocationPence)} practice budget before fees, {pounds(status.reservedPence)} is used or reserved and {pounds(remaining)} remains. Submitted orders continue to count after expiry or sale. Profits do not replenish the budget.</p>
         {!status.configured ? (
           <div className={styles.setup}>
-            <h3 className={chat.sectionTitle}>Connect a practice account</h3>
-            <p>Open Settings → API (Beta) in your Trading 212 practice Invest account and generate a key with account, instrument metadata and order execution permissions.</p>
-            <p>Save the key as <code>TRADING212_DEMO_API_KEY</code> and the secret as <code>TRADING212_DEMO_API_SECRET</code> in the Jarvis server’s <code>.env.local</code>, then restart Jarvis. Practice uses virtual funds.</p>
+            <h3 className={chat.sectionTitle}>Trading 212 practice is disconnected</h3>
+            <p>Jarvis has a {pounds(status.allocationPence)} practice spending limit. Connecting your Trading 212 practice account shows its virtual cash balance here. The offline simulator uses separate, synthetic account data.</p>
+            <p>Save your practice API key and secret in the Jarvis server’s <code>.env.local</code> as <code>TRADING212_DEMO_API_KEY</code> and <code>TRADING212_DEMO_API_SECRET</code>. After Jarvis reloads these settings, select <strong>Refresh account</strong>.</p>
             <a href="https://helpcentre.trading212.com/hc/en-us/articles/14584770928157-Trading-212-API-key" target="_blank" rel="noreferrer">Trading 212 API key instructions</a>
           </div>
         ) : <>
+          <p className={chat.fieldHelp}>Of the {pounds(status.allocationPence)} practice budget before fees, {pounds(status.reservedPence)} is used or reserved and {pounds(remaining)} remains. Submitted orders continue to count after expiry or sale. Profits do not replenish the budget.</p>
           {status.accountIssue && <p role="alert" className={chat.errorNotice}>{status.accountIssue}</p>}
           {status.availableCashPence !== null && <p className={chat.fieldHelp}>Available Trading 212 practice cash: {pounds(status.availableCashPence)}.</p>}
           {!status.instruments.length && <p className={chat.fieldHelp}>No eligible GBP instruments are available.</p>}
@@ -239,8 +240,11 @@ export function TradingPracticePanel() {
         {status.orders.length > 0 && <div className={styles.setup}>
           <h3 className={chat.sectionTitle}>Practice requests</h3>
           <ul className={styles.orders}>{status.orders.map((order) => (
-            <li key={order.id}><strong>{order.ticker}</strong> · {order.quantity} shares at {money.format(order.limitPrice)} · {order.status}
-              <small>{new Date(order.createdAt).toLocaleString("en-GB")}{order.brokerOrderId && ` · Broker reference ${order.brokerOrderId}`}</small>
+            <li key={order.id}>
+              <div className={styles.orderLine}><strong>{order.ticker}</strong><span>{order.quantity} shares at {money.format(order.limitPrice)}</span></div>
+              <div className={styles.orderLine}><span>Status <strong>{order.status}</strong></span>
+                <time dateTime={order.createdAt}>{new Date(order.createdAt).toLocaleString("en-GB")}</time></div>
+              {order.brokerOrderId && <small>Broker reference {order.brokerOrderId}</small>}
               {(order.status === "unconfirmed" || order.status === "submitting") && <small>Check the order in Trading 212 practice. Its budget remains reserved.</small>}
             </li>
           ))}</ul>

@@ -17,9 +17,10 @@ export function ProjectFileList({
       style={panel}
     >
       <div style={header}>
-        <div style={eyebrow}>File list</div>
+        <h3 style={heading}>File list</h3>
         <span style={count}>{results.length} shown</span>
       </div>
+      {results.length === 0 && <p style={emptyResults}>No files match. Try a shorter name or clear the search to browse all files.</p>}
       <div style={list}>
         {results.slice(0, 120).map((result, index) => {
           const active = result.file.path === selectedPath;
@@ -35,7 +36,7 @@ export function ProjectFileList({
               <span style={fileName}>{result.file.name}</span>
               <span style={filePath}>{result.file.path}</span>
               <span style={metaLine}>
-                {result.file.category} - {result.file.risk} - score {result.score}
+                {result.file.category} · {result.file.risk} risk · score {result.score}
               </span>
             </button>
           );
@@ -77,16 +78,15 @@ const header: CSSProperties = {
   gap: 10,
 };
 
-const eyebrow: CSSProperties = {
-  color: "#93c5fd",
-  fontSize: 11,
-  fontWeight: 900,
-  textTransform: "uppercase",
+const heading: CSSProperties = {
+  color: "#f8fafc",
+  fontSize: "1.125rem",
+  margin: 0,
 };
 
 const count: CSSProperties = {
   color: "#bfdbfe",
-  fontSize: 11,
+  fontSize: "0.875rem",
   fontWeight: 850,
 };
 
@@ -97,24 +97,28 @@ const list: CSSProperties = {
   overflow: "auto",
 };
 
+const emptyResults: CSSProperties = {
+  color: "var(--shell-muted)",
+  margin: 0,
+};
+
 const fileName: CSSProperties = {
-  fontSize: 13,
-  fontWeight: 900,
-  lineHeight: 1.25,
+  fontSize: "1rem",
+  fontWeight: 700,
+  lineHeight: 1.4,
   overflowWrap: "anywhere",
 };
 
 const filePath: CSSProperties = {
   color: "#94a3b8",
-  fontSize: 11,
-  lineHeight: 1.35,
+  fontSize: "0.875rem",
+  lineHeight: 1.5,
   overflowWrap: "anywhere",
 };
 
 const metaLine: CSSProperties = {
   color: "#7dd3fc",
-  fontSize: 10,
-  fontWeight: 850,
+  fontSize: "0.875rem",
+  lineHeight: 1.5,
   overflowWrap: "anywhere",
-  textTransform: "uppercase",
 };

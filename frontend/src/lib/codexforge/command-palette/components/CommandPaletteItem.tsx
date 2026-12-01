@@ -47,14 +47,15 @@ export function CommandPaletteItem({
 
 const item: CSSProperties = {
   alignItems: "start",
-  border: "1px solid rgba(148,163,184,0.13)",
-  background: "rgba(15,23,42,0.62)",
-  borderRadius: 8,
-  color: "#f8fafc",
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface-raised)",
+  borderRadius: "var(--shell-radius)",
+  color: "var(--shell-ink)",
   cursor: "pointer",
   display: "grid",
   gap: 10,
   gridTemplateColumns: "minmax(0, 1fr) auto",
+  minHeight: "var(--shell-target-size)",
   minWidth: 0,
   padding: 11,
   textAlign: "left",
@@ -62,13 +63,13 @@ const item: CSSProperties = {
 };
 
 const selectedItem: CSSProperties = {
-  borderColor: "rgba(94,234,212,0.44)",
-  background: "rgba(20,184,166,0.14)",
+  borderColor: "var(--shell-active-edge)",
+  background: "var(--shell-active)",
 };
 
 const disabledItem: CSSProperties = {
   cursor: "not-allowed",
-  opacity: 0.56,
+  opacity: 0.76,
 };
 
 const itemMain: CSSProperties = {
@@ -78,25 +79,27 @@ const itemMain: CSSProperties = {
 };
 
 const title: CSSProperties = {
-  fontSize: 13,
-  fontWeight: 900,
-  overflowWrap: "anywhere",
-};
-
-const description: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 12,
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 720,
   lineHeight: 1.4,
   overflowWrap: "anywhere",
 };
 
+const description: CSSProperties = {
+  color: "var(--shell-muted)",
+  fontSize: "0.875rem",
+  lineHeight: 1.5,
+  overflowWrap: "anywhere",
+};
+
 const meta: CSSProperties = {
-  border: "1px solid rgba(148,163,184,0.16)",
+  border: "1px solid var(--shell-edge)",
   borderRadius: 6,
-  color: "#bae6fd",
-  fontSize: 10,
-  fontWeight: 900,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 650,
+  maxWidth: "6.5rem",
+  overflowWrap: "anywhere",
   padding: "4px 6px",
   textTransform: "uppercase",
-  whiteSpace: "nowrap",
 };

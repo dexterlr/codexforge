@@ -42,28 +42,33 @@ function stableGroupId(label: string): string {
 }
 
 export function buildCodexForgeCommandGroup(
-  input: CodexForgeCommandGroupInput
+  input: CodexForgeCommandGroupInput,
+  order: "priority" | "search" = "priority"
 ): CodexForgeCommandGroupModel {
   const priority = input.priority ?? GROUP_ORDER.indexOf(input.label) * 10;
+  const commands = [...(input.commands ?? [])];
+  if (order === "priority") {
+    commands.sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+  }
   return {
     id: input.id ?? stableGroupId(input.label),
     label: input.label,
     description: input.description ?? GROUP_DESCRIPTIONS[input.label],
     priority,
-    commands: [...(input.commands ?? [])].sort(
-      (a, b) => a.priority - b.priority || a.id.localeCompare(b.id)
-    ),
+    commands,
   };
 }
 
 export function buildCodexForgeCommandGroups(
-  commands: readonly CodexForgeCommand[]
+  commands: readonly CodexForgeCommand[],
+  order: "priority" | "search" = "priority"
 ): CodexForgeCommandGroupModel[] {
-  return GROUP_ORDER.map((label) =>
+  const labels = order === "search" ? [...new Set(commands.map(command => command.group))] : GROUP_ORDER;
+  return labels.map((label) =>
     buildCodexForgeCommandGroup({
       label,
       commands: commands.filter((command) => command.group === label),
-    })
+    }, order)
   ).filter((group) => group.commands.length > 0);
 }
 

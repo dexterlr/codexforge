@@ -15,6 +15,7 @@ $node = (Get-Item -LiteralPath $NodePath).FullName
 if ($Action -eq 'Run') {
     Set-Location -LiteralPath $project
     $env:CODEXFORGE_BRAIN_SUPERVISOR_PID = [string]$PID
+    $env:CODEXFORGE_BRAIN_PROJECT_CAPTURE = '1'
     & $node $worker
     exit $LASTEXITCODE
 }
@@ -69,7 +70,7 @@ if ($Action -in @('Install', 'Restart')) {
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
         $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
-        $task = Register-ScheduledTask -TaskPath '\' -TaskName $name -Description 'Save decisions and outcomes from the linked Codex chat to its local Brain archive.' -Action $start -Trigger $trigger -Principal $principal -Settings $settings
+        $task = Register-ScheduledTask -TaskPath '\' -TaskName $name -Description 'Save decisions and outcomes from new project chats to the local Brain archive.' -Action $start -Trigger $trigger -Principal $principal -Settings $settings
     }
     if ($task.State -ne 'Running') { Start-ScheduledTask -InputObject $task }
 }

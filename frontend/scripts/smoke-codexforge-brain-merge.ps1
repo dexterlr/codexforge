@@ -3,6 +3,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSDefaultParameterValues = @{} + $PSDefaultParameterValues
+$PSDefaultParameterValues["Get-Content:Encoding"] = "UTF8"
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -113,7 +115,9 @@ foreach ($export in @(
 }
 
 Assert-Contains $memoryPageSource "BrainMergeReviewPanel" "Memory page imports/renders BrainMergeReviewPanel"
-Assert-Contains $brainPageSource "Review Brain event merge" "Brain page references merge review"
+Assert-Contains $brainPageSource 'href="/memory"' "Brain links to the Memory page containing the merge review panel"
+Assert-NotContains $brainPageSource 'saveBrainGraph(' "the visualization cannot persist a merge directly"
+
 
 foreach ($text in @(
   "Preview only",

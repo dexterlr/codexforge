@@ -65,7 +65,7 @@ function looksBinary(buffer: Buffer): boolean {
 }
 
 function parseMaxChars(url: URL): number {
-  const value = Number(url.searchParams.get("maxChars"));
+  const value = Number(url.searchParams.get("maxChars") ?? MAX_PREVIEW_CHARS);
   if (!Number.isFinite(value)) return MAX_PREVIEW_CHARS;
   return Math.max(200, Math.min(Math.floor(value), MAX_PREVIEW_CHARS));
 }

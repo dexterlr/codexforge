@@ -76,6 +76,31 @@ $allSmokeSource = Get-Content -Raw $allSmokePath
 $graph3DSource = (Get-ChildItem $graph3DDir -Recurse -Include *.ts,*.tsx | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
 $combinedSource = "$graphViewSource`n$graph3DSource"
 
+# A feature name in a comment or legacy marker cannot establish that the route renders it.
+@'
+const fs = require('node:fs');
+const ts = require('typescript');
+function rendersGraphComponent(file, component) {
+  const tree = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  function visit(node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === component) {
+      return node.attributes.properties.some(attribute =>
+        ts.isJsxAttribute(attribute) && attribute.name.getText(tree) === 'graph' &&
+        attribute.initializer && ts.isJsxExpression(attribute.initializer) && attribute.initializer.expression
+      );
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return visit(tree);
+}
+if (!rendersGraphComponent('src/app/brain/page-client.tsx', 'BrainCommandCenter') ||
+    !rendersGraphComponent('src/lib/codexforge/brain/components/brain-command-center.tsx', 'BrainGraphView')) process.exit(1);
+'@ | node
+if ($LASTEXITCODE -ne 0) {
+  throw "[FAIL] Brain route must render the graph viewer with graph data"
+}
+Write-Host "[PASS] Brain route renders the graph viewer with graph data"
+
 Assert-Contains $packageSource '"three"' "three dependency"
 Assert-Contains $packageSource '"@react-three/fiber"' "react three fiber dependency"
 Assert-Contains $packageSource '"@react-three/drei"' "react three drei dependency"

@@ -1,6 +1,12 @@
 import "server-only";
 
-import { hashJarvisChatCanonicalJson, hashJarvisChatSha256, makeJarvisChatHexId } from "./jarvis-chat-crypto";
+import {
+  buildJarvisChatIdempotencyKeyHash,
+  hashJarvisChatCanonicalJson,
+  hashJarvisChatSha256,
+  makeJarvisChatHexId,
+  serializeJarvisChatCanonicalJson,
+} from "./jarvis-chat-crypto";
 import { buildJarvisChatProviderEnvelope } from "./jarvis-chat-envelope.server";
 import {
   buildJarvisChatConversationResponseDigest,
@@ -8,9 +14,6 @@ import {
   sealJarvisChatConversation,
   type JarvisChatPersistence,
 } from "./jarvis-chat-persistence.server";
-import {
-  buildJarvisChatIdempotencyKeyHash,
-} from "./jarvis-chat-crypto";
 import { containsPrivateAlphaSecretLikeContent } from "@/lib/codexforge/private-alpha";
 import {
   JARVIS_CHAT_MAX_ASSISTANT_MESSAGE_BYTES,
@@ -18,6 +21,7 @@ import {
   JARVIS_CHAT_MAX_AUDIT_EVENTS,
   JARVIS_CHAT_MAX_CONVERSATIONS,
   JARVIS_CHAT_MAX_IDEMPOTENCY_RECORDS,
+  JARVIS_CHAT_MAX_RECORD_BYTES,
   JARVIS_CHAT_MAX_TITLE_CHARACTERS,
   JARVIS_CHAT_MAX_TURNS,
   JarvisChatPolicyError,
@@ -36,6 +40,7 @@ import {
   type JarvisChatActionInput,
   type JarvisChatActionResult,
   type JarvisChatAuditEvent,
+  type JarvisChatBrainDecision,
   type JarvisChatConversation,
   type JarvisChatConversationState,
   type JarvisChatConversationSummary,
@@ -64,10 +69,21 @@ export type JarvisChatService = Readonly<{
   ) => Promise<JarvisChatActionResult>;
 }>;
 
+export type JarvisChatBrainRouter = (
+  input: Readonly<{
+    question: string;
+    turnKey: string;
+    hasConversationContext: boolean;
+    localOnly?: boolean;
+    recovering?: boolean;
+  }>
+) => Promise<JarvisChatBrainDecision>;
+
 type ServiceOptions = Readonly<{
   persistence?: JarvisChatPersistence;
   lifecycle?: JarvisChatLifecycleAdapter;
   now?: () => number;
+  brainRouter?: JarvisChatBrainRouter;
 }>;
 
 const ACTION_BY_INPUT: Readonly<Record<JarvisChatActionInput["action"], JarvisChatMutationAction>> = {
@@ -104,12 +120,13 @@ function titleFromMessage(message: string): string {
   return title;
 }
 
-function message(role: "user" | "assistant", text: string, createdAt: string): JarvisChatMessage {
+function message(role: "user" | "assistant", text: string, createdAt: string, gmailSource?: JarvisChatMessage["gmailSource"]): JarvisChatMessage {
   return {
     messageId: makeJarvisChatHexId(12),
     role,
     text,
     textDigest: hashJarvisChatSha256(text),
+    ...(gmailSource && { gmailSource }),
     createdAt,
   };
 }
@@ -205,6 +222,22 @@ function assertLifecycleEvidenceCapacity(
   assertEvidenceCapacity(conversation, idempotencyRecords, auditEvents + 1);
 }
 
+function assertAppendFits(intent: JarvisChatConversation): void {
+  // Accepted reply bytes can double when quotes, backslashes, tabs or newlines are JSON-escaped.
+  const replyBytes = 2 * JARVIS_CHAT_MAX_ASSISTANT_MESSAGE_BYTES;
+  // Allow 16 audit entries (2 KiB each), 8 receipts (512 B each) and 4 KiB for
+  // binding/message/operation fields, including interrupted steps, Stop, and deletion.
+  const lifecycleBytes = 40 * 1024;
+  const intentBytes = Buffer.byteLength(serializeJarvisChatCanonicalJson(intent), "utf8");
+  if (intentBytes + replyBytes + lifecycleBytes > JARVIS_CHAT_MAX_RECORD_BYTES) {
+    throw new JarvisChatPolicyError(
+      413,
+      "chat_record_too_large",
+      "This chat has no room for another full reply. Start a new chat to continue."
+    );
+  }
+}
+
 function sealRevision(
   current: JarvisChatConversation,
   patch: Partial<Omit<JarvisChatConversation, "recordDigest" | "recordVersion" | "conversationId" | "createdAt" | "revision" | "previousRecordDigest">>,
@@ -284,6 +317,75 @@ function normalizedAssistantOutput(value: string | null): string | null {
   return normalized;
 }
 
+function normalizeBrainDecision(value: unknown): JarvisChatBrainDecision {
+  const invalid = () => {
+    throw new JarvisChatPolicyError(
+      503,
+      "brain_routing_invalid",
+      "Brain could not produce a bounded route for this turn. Retry the exact turn safely."
+    );
+  };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
+  const item = value as Record<string, unknown>;
+  if (
+    Object.keys(item).sort().join("\0") !==
+      "answer\0guidance\0inputTokens\0outputTokens\0reason\0route\0teacherModel" ||
+    (item.route !== "memory" && item.route !== "local" && item.route !== "teacher") ||
+    typeof item.reason !== "string" ||
+    typeof item.guidance !== "string" ||
+    (item.answer !== null && typeof item.answer !== "string") ||
+    (item.teacherModel !== null && typeof item.teacherModel !== "string") ||
+    (item.inputTokens !== null &&
+      (!Number.isSafeInteger(item.inputTokens) || (item.inputTokens as number) < 0)) ||
+    (item.outputTokens !== null &&
+      (!Number.isSafeInteger(item.outputTokens) || (item.outputTokens as number) < 0))
+  ) return invalid();
+  const reason = item.reason.normalize("NFC").trim();
+  const guidance = item.guidance.normalize("NFC").trim();
+  const teacherModel = item.teacherModel?.normalize("NFC").trim() ?? null;
+  const answer = item.answer === null ? null : normalizedAssistantOutput(item.answer);
+  if (
+    !reason ||
+    reason.length > 240 ||
+    guidance.length > 2_000 ||
+    (teacherModel !== null && (!teacherModel || teacherModel.length > 160)) ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}\p{Cs}]/u.test(
+      reason + guidance + (teacherModel ?? "")
+    ) ||
+    containsPrivateAlphaSecretLikeContent(reason) ||
+    (guidance && containsPrivateAlphaSecretLikeContent(guidance)) ||
+    (item.answer !== null && answer === null) ||
+    (answer !== null && containsPrivateAlphaSecretLikeContent(answer)) ||
+    (item.route === "memory" &&
+      (answer === null ||
+        teacherModel !== null)) ||
+    (item.route === "local" &&
+      (answer !== null ||
+        teacherModel !== null)) ||
+    (item.route === "teacher" &&
+      (answer !== null || teacherModel === null || !guidance))
+  ) return invalid();
+  return {
+    route: item.route,
+    reason,
+    answer,
+    guidance,
+    teacherModel,
+    inputTokens: item.inputTokens as number | null,
+    outputTokens: item.outputTokens as number | null,
+  };
+}
+
+function brainTurnKey(
+  conversationId: string,
+  turnId: string,
+  ownershipBindingId: string
+): string {
+  return hashJarvisChatSha256(
+    `codexforge.jarvis-chat.brain-turn.v1\u0000${conversationId}\u0000${turnId}\u0000${ownershipBindingId}`
+  );
+}
+
 function requestDigest(value: unknown): string {
   return hashJarvisChatCanonicalJson(value);
 }
@@ -310,6 +412,27 @@ function safeProviderFailure(error: unknown): Readonly<{
 }
 
 function exactRunBinding(run: Awaited<ReturnType<JarvisChatLifecycleAdapter["bindRun"]>>, turn: JarvisChatTurn): JarvisChatRunBinding {
+  const request = run.request;
+  if (!("modelKey" in request)) {
+    throw new Error("Jarvis chat run is missing its exact local model binding.");
+  }
+  const identity =
+    request.modelKey === "ollama-local::gpt-oss:20b" &&
+    request.modelPreferenceLabel === "gpt-oss:20b"
+      ? {
+          modelKey: "ollama-local::gpt-oss:20b" as const,
+          runtimeModel: "gpt-oss:20b" as const,
+        }
+      : request.modelKey === "ollama-local::gpt-oss:120b" &&
+          request.modelPreferenceLabel === "gpt-oss:120b"
+        ? {
+            modelKey: "ollama-local::gpt-oss:120b" as const,
+            runtimeModel: "gpt-oss:120b" as const,
+          }
+        : null;
+  if (!identity) {
+    throw new Error("Jarvis chat run changed its exact local model binding.");
+  }
   return {
     sourceRunId: run.runId,
     ownershipBindingId: turn.ownershipBindingId,
@@ -317,8 +440,7 @@ function exactRunBinding(run: Awaited<ReturnType<JarvisChatLifecycleAdapter["bin
     approvalScopeHash: run.approvalScopeHash,
     requestEnvelopeDigest: turn.envelope.requestDigest,
     providerKey: "ollama-local",
-    modelKey: "ollama-local::gpt-oss:20b",
-    runtimeModel: "gpt-oss:20b",
+    ...identity,
     dataBoundary: "local-machine",
     maximumOutputTokens: 4096,
   };
@@ -328,6 +450,7 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
   const persistence = options.persistence ?? createJarvisChatPersistence();
   const lifecycle = options.lifecycle ?? createJarvisChatLifecycleAdapter();
   const now = options.now ?? Date.now;
+  const brainRouter = options.brainRouter;
 
   async function exactReplay(
     conversation: JarvisChatConversation,
@@ -443,14 +566,181 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
     }
   }
 
+  async function freezeBrainDecision(
+    current: JarvisChatConversation,
+    action: "create_conversation" | "append_turn",
+    keyHash: string,
+    digest: string,
+    responseStatus: 200 | 201,
+    recovery: RecoveryCompletion | null,
+    recovering: boolean
+  ): Promise<Readonly<{
+    conversation: JarvisChatConversation;
+    result: JarvisChatMutationResult | null;
+  }>> {
+    const turn = current.turns.at(-1)!;
+    const routing = turn.brainRouting;
+    if (!routing || routing.decision) {
+      return { conversation: current, result: null };
+    }
+    if (!brainRouter) {
+      throw new JarvisChatPolicyError(
+        503,
+        "brain_routing_unavailable",
+        "Brain routing is unavailable. Retry this exact turn or continue with Brain off."
+      );
+    }
+    let decision: JarvisChatBrainDecision;
+    try {
+      decision = normalizeBrainDecision(
+        await brainRouter({
+          question: turn.userMessage.text,
+          turnKey: routing.turnKey,
+          hasConversationContext: turn.contextMode === "conversation",
+          ...(recovering ? { recovering: true } : {}),
+          ...(turn.userMessage.gmailSource ||
+          current.turns.slice(0, -1).some((entry) => entry.userMessage.gmailSource)
+            ? { localOnly: true }
+            : {}),
+        })
+      );
+    } catch (error) {
+      if (error instanceof JarvisChatPolicyError) throw error;
+      throw new JarvisChatPolicyError(
+        503,
+        "brain_routing_failed",
+        "Brain routing did not finish. Retry the exact turn to recover safely."
+      );
+    }
+
+    const latest = await persistence.getConversation(current.conversationId);
+    const replay = await exactReplay(latest, keyHash, action, digest);
+    if (replay) return { conversation: replay.conversation, result: replay };
+    assertOperation(latest, action, keyHash, digest);
+    const latestTurn = latest.turns.at(-1)!;
+    if (!latestTurn.brainRouting) {
+      throw new JarvisChatPolicyError(
+        503,
+        "brain_routing_invalid",
+        "The durable Brain turn boundary is unavailable."
+      );
+    }
+    if (latestTurn.brainRouting.decision) {
+      return { conversation: latest, result: null };
+    }
+    if (latestTurn.brainRouting.turnKey !== routing.turnKey) {
+      throw new JarvisChatPolicyError(
+        409,
+        "operation_conflict",
+        "Another exact Brain turn owns this conversation operation."
+      );
+    }
+    const at = nextTimestamp(latest.updatedAt, now);
+    if (decision.route === "memory") {
+      assertLifecycleEvidenceCapacity(latest, recovery ? 2 : 1, recovery ? 3 : 1);
+      const memoryTurn: JarvisChatTurn = {
+        ...latestTurn,
+        state: "succeeded",
+        assistantMessage: message("assistant", decision.answer!, at),
+        brainRouting: {
+          ...latestTurn.brainRouting,
+          decision,
+          resultOrigin: "brain-memory",
+        },
+        updatedAt: at,
+      };
+      const event = audit(latest, {
+        eventType: "turn.output_received",
+        actor: "system",
+        resultingState: "ready",
+        timestamp: at,
+        summary: "Brain answered from grounded memory without a model provider request.",
+        sourceRunId: null,
+      });
+      const completed = await commitCompletion(
+        latest,
+        {
+          state: "ready",
+          turns: [...latest.turns.slice(0, -1), memoryTurn],
+          auditEvents: [...latest.auditEvents, event],
+        },
+        { action, keyHash, requestDigest: digest, responseStatus, updatedAt: at },
+        recovery
+      );
+      return {
+        conversation: completed.conversation,
+        result: {
+          conversation: completed.conversation,
+          replayed: completed.replayed,
+          responseStatus,
+        },
+      };
+    }
+
+    const envelope = buildJarvisChatProviderEnvelope({
+      priorTurns: latest.turns.slice(0, -1),
+      currentUserMessage: latestTurn.userMessage.text,
+      contextMode: latestTurn.contextMode,
+      ...(decision.guidance ? { brainGuidance: decision.guidance } : {}),
+    });
+    const decidedTurn: JarvisChatTurn = {
+      ...latestTurn,
+      envelope,
+      brainRouting: {
+        ...latestTurn.brainRouting,
+        decision,
+        resultOrigin: null,
+      },
+      updatedAt: at,
+    };
+    const frozen = sealRevision(
+      latest,
+      { turns: [...latest.turns.slice(0, -1), decidedTurn] },
+      at
+    );
+    try {
+      return {
+        conversation: await persistence.commitConversation({
+          expected: latest,
+          next: frozen,
+        }),
+        result: null,
+      };
+    } catch (error) {
+      if (!(error instanceof JarvisChatPolicyError) || error.code !== "revision_conflict") {
+        throw error;
+      }
+      const concurrent = await persistence.getConversation(latest.conversationId);
+      const concurrentReplay = await exactReplay(concurrent, keyHash, action, digest);
+      if (concurrentReplay) {
+        return { conversation: concurrentReplay.conversation, result: concurrentReplay };
+      }
+      assertOperation(concurrent, action, keyHash, digest);
+      if (!concurrent.turns.at(-1)?.brainRouting?.decision) throw error;
+      return { conversation: concurrent, result: null };
+    }
+  }
+
   async function finishBinding(
     current: JarvisChatConversation,
     action: "create_conversation" | "append_turn",
     keyHash: string,
     digest: string,
     responseStatus: 200 | 201,
-    recovery: RecoveryCompletion | null = null
+    recovery: RecoveryCompletion | null = null,
+    recovering = false
   ): Promise<JarvisChatMutationResult> {
+    const prepared = await freezeBrainDecision(
+      current,
+      action,
+      keyHash,
+      digest,
+      responseStatus,
+      recovery,
+      recovering
+    );
+    if (prepared.result) return prepared.result;
+    current = prepared.conversation;
     assertOperation(current, action, keyHash, digest);
     assertLifecycleEvidenceCapacity(current, recovery ? 2 : 1, recovery ? 3 : 1);
     const turn = current.turns.at(-1)!;
@@ -530,7 +820,11 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
       actor: "system",
       resultingState: "awaiting_approval",
       timestamp: at,
-      summary: "Exact local Ollama run bound; manual approval is required before execution.",
+      summary: latestTurn.brainRouting?.decision?.route === "teacher"
+        ? "Brain teacher guidance was frozen into an exact local Ollama run; manual approval is required before execution."
+        : latestTurn.brainRouting?.decision?.route === "local"
+          ? "Brain local guidance was frozen into an exact local Ollama run; manual approval is required before execution."
+          : "Exact local Ollama run bound; manual approval is required before execution.",
       sourceRunId: run.runId,
     });
     const completed = await commitCompletion(
@@ -745,6 +1039,19 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
       failureCode,
       safeFailureMessage,
       updatedAt: at,
+      ...(currentTurn.brainRouting
+        ? {
+            brainRouting: {
+              ...currentTurn.brainRouting,
+              resultOrigin:
+                turnState === "succeeded"
+                  ? currentTurn.brainRouting.decision?.route === "teacher"
+                    ? "brain-teacher-guided-local" as const
+                    : "ollama-local" as const
+                  : currentTurn.brainRouting.resultOrigin,
+            },
+          }
+        : {}),
     };
     const event = audit(latest, {
       eventType,
@@ -1022,7 +1329,8 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
       const createdAt = nextTimestamp(null, now);
       const conversationId = makeJarvisChatHexId(12);
       const turnId = makeJarvisChatHexId(12);
-      const userMessage = message("user", input.message, createdAt);
+      const ownershipBindingId = makeJarvisChatHexId(16);
+      const userMessage = message("user", input.message, createdAt, input.gmailSource);
       const turn: JarvisChatTurn = {
         turnId,
         ordinal: 1,
@@ -1030,7 +1338,7 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
         userMessage,
         assistantMessage: null,
         contextMode: "none",
-        ownershipBindingId: makeJarvisChatHexId(16),
+        ownershipBindingId,
         envelope: buildJarvisChatProviderEnvelope({
           priorTurns: [],
           currentUserMessage: input.message,
@@ -1041,6 +1349,16 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
         safeFailureMessage: null,
         requestedAt: createdAt,
         updatedAt: createdAt,
+        ...(input.brainMode === "on"
+          ? {
+              brainRouting: {
+                mode: "on" as const,
+                turnKey: brainTurnKey(conversationId, turnId, ownershipBindingId),
+                decision: null,
+                resultOrigin: null,
+              },
+            }
+          : {}),
       };
       const firstAudit: JarvisChatAuditEvent = {
         auditId: makeJarvisChatHexId(12),
@@ -1087,7 +1405,15 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
       });
       const replay = await exactReplay(initial.conversation, keyHash, "create_conversation", digest);
       if (replay) return replay;
-      return finishBinding(initial.conversation, "create_conversation", keyHash, digest, 201);
+      return finishBinding(
+        initial.conversation,
+        "create_conversation",
+        keyHash,
+        digest,
+        201,
+        null,
+        !initial.created
+      );
     },
 
     listConversations(limit = JARVIS_CHAT_MAX_CONVERSATIONS) {
@@ -1100,12 +1426,21 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
 
     async getRuntimeStatus() {
       const killSwitch = await lifecycle.readKillSwitch();
+      const identity =
+        lifecycle.identity.modelKey === "ollama-local::gpt-oss:120b"
+          ? {
+              modelKey: "ollama-local::gpt-oss:120b" as const,
+              runtimeModel: "gpt-oss:120b" as const,
+            }
+          : {
+              modelKey: "ollama-local::gpt-oss:20b" as const,
+              runtimeModel: "gpt-oss:20b" as const,
+            };
       return {
         providerKey: "ollama-local",
-        modelKey: "ollama-local::gpt-oss:20b",
-        runtimeModel: "gpt-oss:20b",
+        ...identity,
         dataBoundary: "local-machine",
-        maximumOutputTokens: 4096,
+        maximumOutputTokens: lifecycle.identity.maximumOutputTokens,
         costClass: "local-no-provider-token-charge",
         approvalMode: "manual-approval-then-separate-execution",
         streaming: "unavailable",
@@ -1255,7 +1590,15 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
       switch (input.action) {
         case "append-turn": {
           if (current.pendingOperation) {
-            return finishBinding(current, "append_turn", keyHash, digest, 200);
+            return finishBinding(
+              current,
+              "append_turn",
+              keyHash,
+              digest,
+              200,
+              null,
+              true
+            );
           }
           if (!APPENDABLE_STATES.has(current.state) || current.turns.length >= JARVIS_CHAT_MAX_TURNS) {
             throw new JarvisChatPolicyError(409, "turn_not_appendable", `Jarvis chat can append only after a terminal turn and stores at most ${JARVIS_CHAT_MAX_TURNS} turns.`);
@@ -1263,14 +1606,15 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
           assertLifecycleEvidenceCapacity(current, 2, 4);
           const at = nextTimestamp(current.updatedAt, now);
           const turnId = makeJarvisChatHexId(12);
+          const ownershipBindingId = makeJarvisChatHexId(16);
           const nextTurn: JarvisChatTurn = {
             turnId,
             ordinal: current.turns.length + 1,
             state: "binding",
-            userMessage: message("user", input.message, at),
+            userMessage: message("user", input.message, at, input.gmailSource),
             assistantMessage: null,
             contextMode: input.contextMode,
-            ownershipBindingId: makeJarvisChatHexId(16),
+            ownershipBindingId,
             envelope: buildJarvisChatProviderEnvelope({
               priorTurns: current.turns,
               currentUserMessage: input.message,
@@ -1281,6 +1625,20 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
             safeFailureMessage: null,
             requestedAt: at,
             updatedAt: at,
+            ...(input.brainMode === "on"
+              ? {
+                  brainRouting: {
+                    mode: "on" as const,
+                    turnKey: brainTurnKey(
+                      current.conversationId,
+                      turnId,
+                      ownershipBindingId
+                    ),
+                    decision: null,
+                    resultOrigin: null,
+                  },
+                }
+              : {}),
           };
           const event = audit(current, {
             eventType: "turn.requested",
@@ -1303,6 +1661,7 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
             },
             at
           );
+          assertAppendFits(intent);
           const committed = await commitIntent(current, intent, "append_turn", keyHash, digest);
           if (committed.replay) return committed.replay;
           current = committed.conversation;
@@ -1453,7 +1812,8 @@ export function createJarvisChatService(options: ServiceOptions = {}): JarvisCha
               original.keyHash,
               original.requestDigest,
               original.action === "create_conversation" ? 201 : 200,
-              recovery
+              recovery,
+              true
             );
           } else if (original.action === "approve_turn") {
             recovered = await finishApproval(current, original.keyHash, original.requestDigest, recovery);

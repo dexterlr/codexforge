@@ -204,24 +204,20 @@ Add-Result (
   $liveJarvisBranchMatch.Success -and
   $liveJarvisBranchMatch.Value -notmatch 'JarvisDeveloperDiagnosticsDock'
 ) "developer diagnostics are absent from the live /jarvis branch"
-Add-Result ([regex]::Matches($livePanel, 'routeLabel: "/').Count -eq 8) "exactly eight product review destinations exist after the bounded creator entry"
+$reviewDestinations = [regex]::Match(
+  $livePanel,
+  '(?s)const JARVIS_REVIEW_DESTINATIONS = \[(.*?)\] as const'
+).Groups[1].Value
+Add-Result ([regex]::Matches($reviewDestinations, 'href: "/').Count -eq 8) "exactly eight product review destinations exist after the bounded creator entry"
 Add-Result (
-  $livePanel.Contains('title: "Static Website Creator"') -and
-  $livePanel.Contains('href: "/jarvis-websites"') -and
-  $livePanel.Contains('title: "Project Files"') -and
-  $livePanel.Contains('href: "/files"') -and
-  $livePanel.Contains('title: "Patch lifecycle"') -and
-  $livePanel.Contains('href: "/patch-preview-workbench"') -and
-  $livePanel.Contains('title: "Validation"') -and
-  $livePanel.Contains('href: "/validation"') -and
-  $livePanel.Contains('title: "Activity & Audit"') -and
-  $livePanel.Contains('href: "/jarvis-audit"') -and
-  $livePanel.Contains('title: "Safety & Settings"') -and
-  $livePanel.Contains('href: "/jarvis-safety"') -and
-  $livePanel.Contains('title: "Video planning"') -and
-  $livePanel.Contains('href: "/video-workflows"') -and
-  $livePanel.Contains('title: "Provider Details"') -and
-  $livePanel.Contains('href: "/provider-adapters"')
+  $reviewDestinations -match 'href: "/jarvis-websites"[^}]+title: "Static Website Creator"' -and
+  $reviewDestinations -match 'href: "/files"[^}]+title: "Project Files"' -and
+  $reviewDestinations -match 'href: "/patch-preview-workbench"[^}]+title: "Patch Review"' -and
+  $reviewDestinations -match 'href: "/validation"[^}]+title: "Validation"' -and
+  $reviewDestinations -match 'href: "/jarvis-audit"[^}]+title: "Activity & Audit"' -and
+  $reviewDestinations -match 'href: "/jarvis-safety"[^}]+title: "Safety & Settings"' -and
+  $reviewDestinations -match 'href: "/video-workflows"[^}]+title: "Video planning"' -and
+  $reviewDestinations -match 'href: "/provider-adapters"[^}]+title: "Provider details"'
 ) "review destinations target the static creator, files, changes, validation, audit, safety, honest video planning, and provider details"
 
 # PrivateAlphaRunPanel is retained as a developer diagnostic surface. These checks

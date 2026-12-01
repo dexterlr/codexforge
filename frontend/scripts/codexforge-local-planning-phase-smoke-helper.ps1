@@ -123,7 +123,11 @@ $requiredMarkers = @(
 
 foreach ($marker in $requiredMarkers) { Assert-ContainsOrFallback $source $marker "UI marker $marker" }
 
-Assert-Contains $sourceWithShared "whiteSpace: `"nowrap`"" "hero title does not vertically wrap"
+# The responsive hero wraps between words on narrow screens. Check the title's own styles.
+Assert-Contains $sharedUi '<Heading style={previewStyles.headline}>{title}</Heading>' "hero title uses the shared headline style"
+$headline = [regex]::Match($sharedUi, '(?ms)^\s*headline:\s*\{(?<style>[^}]+)\}').Groups['style'].Value
+Assert-Contains $headline 'whiteSpace: "normal"' "hero title can wrap at word boundaries"
+Assert-Contains $headline 'overflowWrap: "normal"' "hero title keeps words intact"
 Assert-Contains $sourceWithShared "PreviewFoundationDetail" "advanced details collapsed/secondary"
 Assert-NotMatches $source "<button" "no unsafe execution buttons"
 

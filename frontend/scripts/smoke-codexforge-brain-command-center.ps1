@@ -68,12 +68,12 @@ foreach ($file in $newFiles) {
   Assert-FileExists $file
 }
 
-$pageSource = Get-Content -Raw $pageClientPath
-$allSmokeSource = Get-Content -Raw $allSmokePath
-$graphSource = Get-Content -Raw $graphComponentPath
-$commandSource = Get-Content -Raw $newFiles[0]
-$tabsSource = Get-Content -Raw $newFiles[2]
-$combinedNewSource = ($newFiles | ForEach-Object { Get-Content -Raw $_ }) -join "`n"
+$pageSource = Get-Content -Raw -Encoding UTF8 $pageClientPath
+$allSmokeSource = Get-Content -Raw -Encoding UTF8 $allSmokePath
+$graphSource = Get-Content -Raw -Encoding UTF8 $graphComponentPath
+$commandSource = Get-Content -Raw -Encoding UTF8 $newFiles[0]
+$tabsSource = Get-Content -Raw -Encoding UTF8 $newFiles[2]
+$combinedNewSource = ($newFiles | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_ }) -join "`n"
 
 Assert-Contains $commandSource "export function BrainCommandCenter" "BrainCommandCenter export"
 Assert-Contains $tabsSource "export function BrainModeTabs" "BrainModeTabs export"
@@ -109,7 +109,7 @@ $panelExports = @{
 
 foreach ($entry in $panelExports.GetEnumerator()) {
   $path = "src\lib\codexforge\brain\components\$($entry.Key)"
-  $source = Get-Content -Raw $path
+  $source = Get-Content -Raw -Encoding UTF8 $path
   Assert-Contains $source $entry.Value "$($entry.Key) component export"
 }
 
@@ -118,7 +118,11 @@ Assert-Contains $pageSource "<BrainCommandCenter" "page renders BrainCommandCent
 Assert-Contains $commandSource "brain-graph-view" "command center imports preserved BrainGraphView"
 Assert-Contains $commandSource "<BrainGraphView" "command center renders preserved BrainGraphView"
 Assert-Contains $graphSource "data-codexforge-brain-graph-insight-panel" "graph inspector insight marker remains"
-Assert-Contains $pageSource "data-codexforge-brain-inspector-preserved" "graph inspector preserved marker remains"
+Assert-Contains $pageSource 'onSelectNode={setSelection}' "page owns node selection"
+Assert-Contains $commandSource 'selectedNodeId={selectedNodeId} onSelectNode={onSelectNode}' "viewer shares selection with inspector"
+Assert-Contains $commandSource 'node.meta.status === "error" || node.meta.status === "blocked"' "risk view filters observed records"
+Assert-Contains $commandSource '<BrainReplayPanel graph={graph} source={source}' "timeline uses the selected graph"
+Assert-NotContains $pageSource 'legacy-smoke-markers' "page has no synthetic capability list"
 
 $markers = @(
   "data-codexforge-brain-command-center",
@@ -129,8 +133,7 @@ $markers = @(
   "data-codexforge-brain-prediction",
   "data-codexforge-brain-risk",
   "data-codexforge-brain-timeline",
-  "data-codexforge-brain-graph-preserved",
-  "data-codexforge-brain-inspector-preserved"
+  "data-codexforge-brain-active-mode"
 )
 
 foreach ($marker in $markers) {

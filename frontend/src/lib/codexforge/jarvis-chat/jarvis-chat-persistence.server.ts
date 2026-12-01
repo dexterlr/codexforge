@@ -1,4 +1,5 @@
 import "server-only";
+import { isGmailMessageSource } from "../work-email/work-email-types";
 
 import { assertCreatorJsonHasUniqueObjectKeys } from "@/lib/codexforge/creator/creator-contract.server";
 import {
@@ -215,7 +216,8 @@ function assertMessage(value: unknown, expectedRole: "user" | "assistant"): Jarv
     : Number.MAX_SAFE_INTEGER;
   if (
     !item ||
-    !hasKeys(item, ["messageId", "role", "text", "textDigest", "createdAt"]) ||
+    !hasKeys(item, ["messageId", "role", "text", "textDigest", "createdAt", ...("gmailSource" in item ? ["gmailSource"] : [])]) ||
+    ("gmailSource" in item && (expectedRole !== "user" || !isGmailMessageSource(item.gmailSource))) ||
     !hex(item.messageId, 24) ||
     item.role !== expectedRole ||
     !boundedText(item.text, maximumCharacters, maximumBytes) ||
@@ -267,11 +269,80 @@ function assertIdempotency(value: unknown): JarvisChatIdempotencyRecord {
   return item as unknown as JarvisChatIdempotencyRecord;
 }
 
+function assertBrainRouting(
+  value: unknown
+): JarvisChatTurn["brainRouting"] {
+  if (value === undefined) return undefined;
+  const item = object(value);
+  if (
+    !item ||
+    !hasKeys(item, ["mode", "turnKey", "decision", "resultOrigin"]) ||
+    item.mode !== "on" ||
+    !hex(item.turnKey, 64) ||
+    (item.resultOrigin !== null &&
+      item.resultOrigin !== "brain-memory" &&
+      item.resultOrigin !== "ollama-local" &&
+      item.resultOrigin !== "brain-teacher-guided-local")
+  ) invalidPersistence();
+  if (item.decision === null) {
+    if (item.resultOrigin !== null) invalidPersistence();
+    return item as unknown as JarvisChatTurn["brainRouting"];
+  }
+  const decision = object(item.decision);
+  if (
+    !decision ||
+    !hasKeys(decision, [
+      "route",
+      "reason",
+      "answer",
+      "guidance",
+      "teacherModel",
+      "inputTokens",
+      "outputTokens",
+    ]) ||
+    (decision.route !== "memory" &&
+      decision.route !== "local" &&
+      decision.route !== "teacher") ||
+    !boundedText(decision.reason, 240) ||
+    typeof decision.guidance !== "string" ||
+    decision.guidance.length > 2_000 ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}\p{Cs}]/u.test(decision.guidance) ||
+    (decision.answer !== null &&
+      !boundedText(
+        decision.answer,
+        JARVIS_CHAT_MAX_ASSISTANT_MESSAGE_CHARACTERS,
+        JARVIS_CHAT_MAX_ASSISTANT_MESSAGE_BYTES
+      )) ||
+    (decision.teacherModel !== null && !boundedText(decision.teacherModel, 160)) ||
+    (decision.inputTokens !== null &&
+      (!Number.isSafeInteger(decision.inputTokens) || (decision.inputTokens as number) < 0)) ||
+    (decision.outputTokens !== null &&
+      (!Number.isSafeInteger(decision.outputTokens) || (decision.outputTokens as number) < 0))
+  ) invalidPersistence();
+  if (
+    (decision.route === "memory" &&
+      (decision.answer === null ||
+        decision.teacherModel !== null ||
+        (item.resultOrigin !== null && item.resultOrigin !== "brain-memory"))) ||
+    (decision.route === "local" &&
+      (decision.answer !== null ||
+        decision.teacherModel !== null ||
+        (item.resultOrigin !== null && item.resultOrigin !== "ollama-local"))) ||
+    (decision.route === "teacher" &&
+      (decision.answer !== null ||
+        decision.teacherModel === null ||
+        !decision.guidance ||
+        (item.resultOrigin !== null &&
+          item.resultOrigin !== "brain-teacher-guided-local")))
+  ) invalidPersistence();
+  return item as unknown as JarvisChatTurn["brainRouting"];
+}
+
 function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
   const item = object(value);
   if (
     !item ||
-    !hasKeys(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt"]) ||
+    !hasKeys(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt", ...("brainRouting" in item ? ["brainRouting"] : [])]) ||
     !hex(item.turnId, 24) ||
     item.ordinal !== ordinal ||
     !isJarvisChatTurnState(item.state) ||
@@ -284,6 +355,7 @@ function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
   const user = assertMessage(item.userMessage, "user");
   if (user.createdAt !== item.requestedAt) invalidPersistence();
   const assistant = item.assistantMessage === null ? null : assertMessage(item.assistantMessage, "assistant");
+  const brainRouting = assertBrainRouting(item.brainRouting);
   const envelope = object(item.envelope);
   if (
     !envelope ||
@@ -299,6 +371,12 @@ function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
     (envelope.omittedEarlierMessageCount as number) < 0
   ) invalidPersistence();
   const binding = item.runBinding === null ? null : object(item.runBinding);
+  const bindingHasExactLocalModel =
+    binding !== null &&
+    ((binding.modelKey === "ollama-local::gpt-oss:20b" &&
+      binding.runtimeModel === "gpt-oss:20b") ||
+      (binding.modelKey === "ollama-local::gpt-oss:120b" &&
+        binding.runtimeModel === "gpt-oss:120b"));
   if (
     binding &&
     (!hasKeys(binding, ["sourceRunId", "ownershipBindingId", "runRevision", "approvalScopeHash", "requestEnvelopeDigest", "providerKey", "modelKey", "runtimeModel", "dataBoundary", "maximumOutputTokens"]) ||
@@ -309,12 +387,32 @@ function assertTurnShape(value: unknown, ordinal: number): JarvisChatTurn {
       !hex(binding.approvalScopeHash, 64) ||
       binding.requestEnvelopeDigest !== envelope.requestDigest ||
       binding.providerKey !== "ollama-local" ||
-      binding.modelKey !== "ollama-local::gpt-oss:20b" ||
-      binding.runtimeModel !== "gpt-oss:20b" ||
+      !bindingHasExactLocalModel ||
       binding.dataBoundary !== "local-machine" ||
       binding.maximumOutputTokens !== 4096)
   ) invalidPersistence();
-  if (binding === null && !["binding", "rejected", "failed"].includes(item.state as string)) invalidPersistence();
+  const memoryCompletion =
+    brainRouting?.decision?.route === "memory" &&
+    brainRouting.resultOrigin === "brain-memory" &&
+    item.state === "succeeded";
+  if (
+    (brainRouting?.decision === null && item.state !== "binding") ||
+    (brainRouting?.decision?.route === "memory" &&
+      (!memoryCompletion || binding !== null)) ||
+    ((brainRouting?.decision?.route === "local" ||
+      brainRouting?.decision?.route === "teacher") &&
+      (item.state === "succeeded"
+        ? brainRouting.resultOrigin !==
+          (brainRouting.decision.route === "teacher"
+            ? "brain-teacher-guided-local"
+            : "ollama-local")
+        : brainRouting.resultOrigin !== null))
+  ) invalidPersistence();
+  if (
+    binding === null &&
+    !["binding", "rejected", "failed"].includes(item.state as string) &&
+    !memoryCompletion
+  ) invalidPersistence();
   if (binding !== null && item.state === "binding") invalidPersistence();
   if ((item.state === "succeeded") !== (assistant !== null)) invalidPersistence();
   if (assistant && assistant.createdAt !== item.updatedAt) invalidPersistence();
@@ -391,6 +489,11 @@ export function assertJarvisChatConversation(value: unknown): JarvisChatConversa
       currentUserMessage: turn.userMessage.text,
       contextMode: turn.contextMode,
       envelopeVersion: turn.envelope.envelopeVersion,
+      ...(turn.brainRouting?.decision &&
+      turn.brainRouting.decision.route !== "memory" &&
+      turn.brainRouting.decision.guidance
+        ? { brainGuidance: turn.brainRouting.decision.guidance }
+        : {}),
     });
     if (!canonicalEqual(exactEnvelope, turn.envelope)) invalidPersistence();
   });
@@ -829,7 +932,7 @@ function readRevision(root: CreatorNativeRoot, conversationId: string, revision:
 }
 
 const ALLOWED_TURN_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
-  binding: ["binding", "awaiting_approval", "rejected", "failed"],
+  binding: ["binding", "awaiting_approval", "succeeded", "rejected", "failed"],
   awaiting_approval: ["awaiting_approval", "approved", "canceled"],
   approved: ["approved", "executing", "canceled"],
   executing: ["executing", "stopping", "succeeded", "rejected", "failed"],
@@ -846,15 +949,48 @@ function assertImmutableTurnCore(previous: JarvisChatTurn, next: JarvisChatTurn)
     if (!canonicalEqual(previous, next)) invalidPersistence();
     return;
   }
+  const brainDecisionFrozen =
+    previous.brainRouting?.decision === null &&
+    next.brainRouting?.decision !== null &&
+    next.brainRouting?.decision !== undefined &&
+    previous.brainRouting.turnKey === next.brainRouting.turnKey;
   if (
     previous.turnId !== next.turnId ||
     previous.ordinal !== next.ordinal ||
     !canonicalEqual(previous.userMessage, next.userMessage) ||
     previous.contextMode !== next.contextMode ||
     previous.ownershipBindingId !== next.ownershipBindingId ||
-    !canonicalEqual(previous.envelope, next.envelope) ||
+    (!brainDecisionFrozen && !canonicalEqual(previous.envelope, next.envelope)) ||
     previous.requestedAt !== next.requestedAt
   ) invalidPersistence();
+  if (previous.brainRouting || next.brainRouting) {
+    if (!previous.brainRouting || !next.brainRouting) invalidPersistence();
+    if (brainDecisionFrozen) {
+      if (
+        next.brainRouting.resultOrigin !==
+          (next.brainRouting.decision?.route === "memory" ? "brain-memory" : null)
+      ) invalidPersistence();
+    } else {
+      const resultOriginCompleted =
+        previous.brainRouting.resultOrigin === null &&
+        next.brainRouting.resultOrigin ===
+          (previous.brainRouting.decision?.route === "teacher"
+            ? "brain-teacher-guided-local"
+            : previous.brainRouting.decision?.route === "local"
+              ? "ollama-local"
+              : previous.brainRouting.resultOrigin);
+      if (
+        !canonicalEqual(previous.brainRouting, next.brainRouting) &&
+        !(
+          resultOriginCompleted &&
+          canonicalEqual(
+            { ...previous.brainRouting, resultOrigin: next.brainRouting.resultOrigin },
+            next.brainRouting
+          )
+        )
+      ) invalidPersistence();
+    }
+  }
   if (previous.runBinding) {
     if (!next.runBinding) invalidPersistence();
     const { runRevision: previousRevision, ...previousIdentity } = previous.runBinding;
@@ -888,7 +1024,12 @@ export function assertJarvisChatConversationContinuity(
   if (appended) {
     if (!canonicalEqual(next.turns.slice(0, previous.turns.length), previous.turns)) invalidPersistence();
     const added = next.turns.at(-1)!;
-    if (added.state !== "binding" || next.state !== "binding" || next.pendingOperation?.action !== "append_turn") invalidPersistence();
+    if (
+      added.state !== "binding" ||
+      added.brainRouting?.decision !== null && added.brainRouting !== undefined ||
+      next.state !== "binding" ||
+      next.pendingOperation?.action !== "append_turn"
+    ) invalidPersistence();
   } else {
     if (next.turns.length !== previous.turns.length) invalidPersistence();
     if (previous.turns.length > 1 && !canonicalEqual(next.turns.slice(0, -1), previous.turns.slice(0, -1))) invalidPersistence();
@@ -1034,6 +1175,7 @@ function assertInitialConversation(
     conversation.state !== "binding" ||
     conversation.turns.length !== 1 ||
     turn.state !== "binding" ||
+    (turn.brainRouting !== undefined && turn.brainRouting.decision !== null) ||
     turn.runBinding !== null ||
     conversation.idempotencyRecords.length !== 0 ||
     conversation.pendingOperation?.action !== "create_conversation" ||

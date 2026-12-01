@@ -66,11 +66,11 @@ $graphComponentPath = "src\lib\codexforge\brain\components\brain-graph-view.tsx"
 Assert-FileExists $pageClientPath
 Assert-FileExists $graphComponentPath
 
-$pageSource = Get-Content -Raw $pageClientPath
-$graphSource = Get-Content -Raw $graphComponentPath
+$pageSource = Get-Content -Raw -Encoding UTF8 $pageClientPath
+$graphSource = Get-Content -Raw -Encoding UTF8 $graphComponentPath
 $commandComponentPath = "src\lib\codexforge\brain\components\brain-command-center.tsx"
-$commandSource = if (Test-Path $commandComponentPath) { Get-Content -Raw $commandComponentPath } else { "" }
-$brainComponentSources = (Get-ChildItem "src\lib\codexforge\brain\components" -Recurse -Include *.tsx,*.ts | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
+$commandSource = if (Test-Path $commandComponentPath) { Get-Content -Raw -Encoding UTF8 $commandComponentPath } else { "" }
+$brainComponentSources = (Get-ChildItem "src\lib\codexforge\brain\components" -Recurse -Include *.tsx,*.ts | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_.FullName }) -join "`n"
 $brainUiSource = "$pageSource`n$brainComponentSources"
 
 if ([string]::IsNullOrWhiteSpace($pageSource)) {
@@ -93,7 +93,8 @@ if ($pageSource.Contains('<BrainGraphView')) {
   Assert-Contains $commandSource '<BrainGraphView' "command center renders graph view"
 }
 
-Assert-Contains ($pageSource + $commandSource) 'onSelectNode={setSelectedNodeId}' "graph selection updates inspector"
+Assert-Contains $pageSource 'onSelectNode={setSelection}' "graph selection updates page state"
+Assert-Contains $commandSource 'onSelectNode={onSelectNode}' "graph viewer passes through selections"
 
 Assert-Contains $graphSource 'data-codexforge-brain-graph-view' "graph root marker"
 Assert-Contains $graphSource 'data-codexforge-brain-graph-svg' "graph svg marker"
@@ -123,28 +124,15 @@ Assert-Contains $graphSource 'CodexForge neural constellation' "neural constella
 Assert-Contains $graphSource 'MAX_VISIBLE_NODES' "node cap"
 Assert-Contains $graphSource 'MAX_VISIBLE_EDGES' "edge cap"
 
-Assert-Contains $brainUiSource 'data-codexforge-brain-layout-root' "brain layout root marker exists"
-Assert-Contains $brainUiSource 'data-codexforge-brain-responsive-grid' "responsive grid marker exists"
-Assert-Contains $brainUiSource 'data-codexforge-brain-no-duplicate-key-risk' "no duplicate React key risk marker exists"
-Assert-Contains $brainUiSource 'data-codexforge-brain-overflow-guard' "overflow guard marker exists"
-Assert-Contains $brainUiSource 'data-codexforge-brain-recommendation-inspector' "recommendation inspector marker exists"
-Assert-Contains $brainUiSource 'data-codexforge-brain-recommendation-inspector-card' "recommendation inspector card marker exists"
-Assert-Contains $brainUiSource 'data-codexforge-brain-readiness-grid' "readiness grid marker exists"
-
-foreach ($densePanelMarker in @(
-  'data-codexforge-brain-recommendations-panel',
-  'data-codexforge-brain-memory-clusters',
-  'data-codexforge-brain-runtime-health-panel',
-  'data-codexforge-brain-runtime-readiness'
-)) {
-  $markerIndex = $brainUiSource.IndexOf($densePanelMarker)
-  if ($markerIndex -lt 0) {
-    throw "[FAIL] Missing dense panel marker: $densePanelMarker"
-  }
-
-  $nearbySource = $brainUiSource.Substring($markerIndex, [Math]::Min(1400, $brainUiSource.Length - $markerIndex))
-  Assert-Contains $nearbySource 'data-codexforge-brain-overflow-guard' "dense panel uses overflow guard near $densePanelMarker"
-}
+$centerCss = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-center.module.css"
+Assert-Contains $pageSource '<BrainCommandCenter' "route mounts the graph workspace"
+Assert-Contains $commandSource 'data-codexforge-brain-active-mode' "single selected analysis view"
+Assert-Contains $commandSource '<BrainRecommendationsPanel' "graph recommendations available"
+Assert-Contains $commandSource '<BrainMemoryClustersPanel' "graph clusters available"
+Assert-Contains $commandSource '<BrainRuntimeHealthPanel' "observed runtime health available"
+Assert-Contains $centerCss 'min-width: 0' "graph panels can shrink"
+Assert-Contains $centerCss 'overflow-wrap: anywhere' "long evidence labels wrap"
+Assert-Contains $centerCss 'flex-wrap: wrap' "graph controls reflow"
 
 Assert-NotContains $brainUiSource 'Math.random' "random layout absent"
 Assert-NotContains $graphSource 'Date.now' "Date.now layout and IDs absent from graph"

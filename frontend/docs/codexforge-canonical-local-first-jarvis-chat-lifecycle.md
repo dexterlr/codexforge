@@ -71,7 +71,9 @@ Stop is honest: if provider work has already started and the established transpo
 
 ## Context and memory
 
-Work Assistant uses `conversation` for follow-ups. The composer on `/jarvis` lets the user choose between the two modes.
+Each saved conversation supports up to 32 turns within its 1 MiB storage limit. Existing chats use the same limit. Work Assistant uses `conversation` for follow-ups. The composer on `/jarvis` lets the user choose between the two modes.
+
+When a submitted message starts work that matches earlier project evidence, Jarvis and Work Assistant show **Lessons from similar work** beside that message. The reminder uses outcomes recorded before the message, identifies earlier decision versions, and appears once for each matching decision in the chat. The reminder is local to the transcript. **Add to draft** lets the user include selected Brain evidence in a provider request.
 
 - `conversation`: include only a bounded, ordered selection of prior messages from this same conversation;
 - `none`: send only the current user message and the fixed chat instruction envelope.

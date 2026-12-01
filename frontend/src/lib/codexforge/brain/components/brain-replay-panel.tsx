@@ -2,8 +2,6 @@
 
 import { useMemo, useState, type CSSProperties } from "react";
 import {
-  buildBrainReplayFixtureEvents,
-  buildBrainReplayFixtureGraph,
   buildBrainRuntimeLineage,
   buildBrainRuntimeReplay,
   selectReplayHighlights,
@@ -13,25 +11,65 @@ import {
   type CodexForgeBrainReplayLane,
 } from "@/lib/codexforge/brain/runtime";
 import type { CodexForgeBrainGraph } from "@/lib/codexforge/brain/graph";
-import { buildAgentRuntimeFixturePlan } from "@/lib/codexforge/agents/runtime";
+import { buildRecordedBrainHistory, recordedNodeKind, recordedNodeLabel, recordedNodeSource, type BrainHistorySource } from "../runtime/replay/recorded-history";
 import { BrainReplayControls } from "./brain-replay-controls";
 import { buildStableReactKey } from "./brain-react-key";
 
 type BrainReplayPanelProps = {
   graph: CodexForgeBrainGraph;
+  source?: BrainHistorySource;
   replayInput?: Omit<CodexForgeBrainReplayBuildInput, "graph">;
 };
 
-export function BrainReplayPanel({ graph, replayInput }: BrainReplayPanelProps) {
-  const effectiveInput = useMemo<CodexForgeBrainReplayBuildInput>(() => {
-    const events = replayInput?.events ?? [];
-    if (events.length > 0) return { graph, ...replayInput, events };
-    return {
-      graph: buildBrainReplayFixtureGraph(),
-      events: buildBrainReplayFixtureEvents(),
-      agentPlan: buildAgentRuntimeFixturePlan("high-risk-mutation"),
-    };
-  }, [graph, replayInput]);
+export function BrainReplayPanel({ graph, source = "reviewed-graph", replayInput }: BrainReplayPanelProps) {
+  return replayInput?.events?.length
+    ? <RuntimeReplay graph={graph} replayInput={replayInput} />
+    : <RecordedReplay graph={graph} source={source} />;
+}
+
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function RecordedReplay({ graph, source }: { graph: CodexForgeBrainGraph; source: BrainHistorySource }) {
+  const history = useMemo(() => buildRecordedBrainHistory(graph), [graph]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const index = Math.max(0, history.findIndex(node => node.id === selectedId));
+  const selected = history[index];
+  const sourceName = source === "project-memory" ? "Project memory" : "Reviewed graph";
+  return (
+    <section data-codexforge-brain-replay-panel aria-label={sourceName + " replay"} style={panelStyle}>
+      <div><h2 style={titleStyle}>{sourceName} timeline</h2>
+        <p data-codexforge-brain-replay-summary style={mutedStyle}>
+          {source === "project-memory" ? "Decisions and outcomes in the order they were recorded." : "Graph records in the order they were created."}
+        </p>
+      </div>
+      {selected ? (
+        <>
+          <BrainReplayControls currentFrameIndex={index} frameCount={history.length}
+            activeLaneId={recordedNodeKind(selected, source)} playbackStatusText="Read-only timeline"
+            onPreviousFrame={() => setSelectedId(history[index - 1].id)}
+            onNextFrame={() => setSelectedId(history[index + 1].id)} />
+          <div data-codexforge-brain-replay-highlight aria-live="polite" style={detailStyle}>
+            <strong>{recordedNodeLabel(selected)}</strong>
+            {selected.data.summary && selected.data.summary !== recordedNodeLabel(selected) && <span>{selected.data.summary}</span>}
+            <span style={mutedStyle}>{recordedNodeSource(selected, source)} · {date.format(selected.meta.createdAt)}</span>
+          </div>
+          <div aria-label="Timeline records" style={frameListStyle}>
+            {history.map(node => (
+              <button type="button" data-codexforge-brain-replay-frame key={node.id} style={frameStyle}
+                aria-pressed={node.id === selected.id} onClick={() => setSelectedId(node.id)}>
+                <span style={mutedStyle}>{date.format(node.meta.createdAt)} · {recordedNodeKind(node, source)}</span>
+                <strong>{recordedNodeLabel(node)}</strong>
+              </button>
+            ))}
+          </div>
+        </>
+      ) : <p style={emptyStyle}>No dated records in this source yet.</p>}
+    </section>
+  );
+}
+
+function RuntimeReplay({ graph, replayInput }: BrainReplayPanelProps) {
+  const effectiveInput = useMemo<CodexForgeBrainReplayBuildInput>(() => ({ graph, ...replayInput }), [graph, replayInput]);
 
   const replay = useMemo(() => buildBrainRuntimeReplay(effectiveInput), [effectiveInput]);
   const lineage = useMemo(() => buildBrainRuntimeLineage(effectiveInput), [effectiveInput]);
@@ -50,7 +88,7 @@ export function BrainReplayPanel({ graph, replayInput }: BrainReplayPanelProps) 
           <div style={eyebrowStyle}>Runtime replay</div>
           <h2 style={titleStyle}>Event replay and graph frames</h2>
         </div>
-        <span style={pillStyle}>{summary.status === "ready" ? "read-only ready" : "fixture fallback"}</span>
+        <span style={pillStyle}>Read-only</span>
       </div>
 
       <div data-codexforge-brain-replay-summary style={summaryStyle}>
@@ -172,6 +210,8 @@ function Detail({ label, value }: { label: string; value: string }) {
 
 const panelStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0,
+  overflowWrap: "anywhere",
   gap: 14,
   padding: 16,
   borderRadius: 8,
@@ -188,7 +228,7 @@ const headerStyle: CSSProperties = {
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(0, 1.1fr) minmax(280px, 0.9fr)",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))",
   gap: 12,
 };
 

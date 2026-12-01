@@ -3,6 +3,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSDefaultParameterValues = @{} + $PSDefaultParameterValues
+$PSDefaultParameterValues["Get-Content:Encoding"] = "UTF8"
 
 function Assert-FileExists {
   param([Parameter(Mandatory = $true)][string]$Path)
@@ -123,21 +125,17 @@ Assert-Contains $qualityUiSource "export function BrainGraphEmptyState" "BrainGr
 Assert-Contains $qualityUiSource "export function BrainGraphErrorState" "BrainGraphErrorState is exported"
 Assert-Contains $qualityUiSource "export function BrainQualityGateStrip" "BrainQualityGateStrip is exported"
 
-Assert-Contains $pageSource "loadPhase" "page-client uses explicit load phase/state"
-Assert-Contains $pageSource "loadComplete" "page-client tracks load completion"
-Assert-Contains $pageSource "evaluateBrainGraphLoadState" "page-client evaluates graph load state"
-Assert-Contains $pageSource "BrainGraphLoadingState" "page-client renders BrainGraphLoadingState"
-Assert-Contains $pageSource "BrainGraphEmptyState" "page-client renders BrainGraphEmptyState"
-Assert-Contains $pageSource "BrainGraphErrorState" "page-client renders BrainGraphErrorState"
-Assert-Contains $pageSource "BrainQualityGateStrip" "page-client renders BrainQualityGateStrip"
-Assert-NotContains $pageSource "Loading brain graph'" "page-client loading typo removed"
-Assert-Contains $pageSource "Loading brain graph" "page-client contains loading text without trailing apostrophe"
-Assert-Contains $pageSource "next.nodes.length === 0 && next.edges.length === 0 ? `"empty`" : `"loaded`"" "page-client distinguishes empty graph from loading"
-Assert-Contains $pageSource "setLoadPhase(`"error`")" "page-client handles loadBrainGraph catch path with visible error state"
-Assert-Contains $pageSource "onCopyDiagnostic" "page-client exposes error diagnostics"
+Assert-Contains $pageSource '{loading && <p role="status">' "Brain announces a pending load"
+Assert-Contains $pageSource '{error && <div role="alert"' "load errors are visible"
+Assert-Contains $pageSource 'onClick={memory.refresh}' "project memory can retry after a read error"
+Assert-Contains $pageSource 'graph.nodes.length === 0' "Brain distinguishes an empty source"
+Assert-Contains $pageSource '!loading && !error && graph' "the command center waits for a successful read"
+Assert-Contains $pageSource 'readBrainGraph()' "reviewed data is read without normalization writes"
+Assert-NotContains $pageSource 'Fixture' "load errors cannot switch the Brain route to fixture data"
 
-Assert-Contains $commandCenterSource "data-codexforge-brain-panel-data-integration" "command center preserves panel data integration marker"
-Assert-Contains $commandCenterSource "BrainQualityGateStrip" "command center can render quality gate strip"
+Assert-Contains $commandCenterSource 'data-codexforge-brain-panel-data-integration' "command center integrates the chosen source"
+Assert-Contains $commandCenterSource '<BrainRuntimeHealthPanel' "command center renders source health"
+
 Assert-Contains $qualityUiSource "data-codexforge-brain-quality-gate-strip" "quality strip marker"
 Assert-Contains $qualityUiSource "data-codexforge-brain-panel-gate-status" "panel gate status marker"
 

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { buildCodexForgeFilesContext } from "@/lib/codexforge/files/file-context";
+import { buildCodexForgeWorkspaceSummary } from "@/lib/codexforge/files/server/project-files";
 import VideoWorkflowsPageClient from "./page-client";
 
 export const metadata: Metadata = {
@@ -8,10 +8,10 @@ export const metadata: Metadata = {
 };
 
 export default async function VideoWorkflowsPage() {
-  const context = await buildCodexForgeFilesContext({ limit: 1 });
+  const workspace = await buildCodexForgeWorkspaceSummary();
   return (
     <VideoWorkflowsPageClient
-      workspace={{ root: context.summary.root, fileCount: context.summary.totalFiles }}
+      workspace={{ root: workspace.root, fileCount: workspace.fileCount }}
     />
   );
 }

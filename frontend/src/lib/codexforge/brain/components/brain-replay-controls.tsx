@@ -1,12 +1,11 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import type { CodexForgeBrainReplayLaneId } from "@/lib/codexforge/brain/runtime";
 
 type BrainReplayControlsProps = {
   currentFrameIndex: number;
   frameCount: number;
-  activeLaneId: CodexForgeBrainReplayLaneId;
+  activeLaneId: string;
   playbackStatusText?: string;
   onPreviousFrame?: () => void;
   onNextFrame?: () => void;

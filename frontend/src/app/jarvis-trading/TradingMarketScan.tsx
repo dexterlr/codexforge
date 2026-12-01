@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MarketQuote, MarketScan } from "@/lib/codexforge/trading-research/market-scan-types";
 import chatStyles from "@/lib/codexforge/jarvis-chat/components/JarvisChatPanel.module.css";
 import styles from "./TradingMarketScan.module.css";
+import text from "./TradingText.module.css";
 
 const feedLabels = { stocks: "Stocks", fx: "Currencies", crypto: "Crypto", news: "News" };
 const refreshInterval = 5 * 60 * 1000;
@@ -84,7 +85,7 @@ export function TradingMarketScan({ onUseEvidence, canUseEvidence }: Props) {
   const hasEvidence = snapshot && (snapshot.quotes.length > 0 || snapshot.headlines.length > 0);
 
   return (
-    <section className={chatStyles.panel} aria-labelledby="market-scan-title">
+    <section className={`${chatStyles.panel} ${text.reading}`} aria-labelledby="market-scan-title">
       <header className={chatStyles.panelHeader}>
         <div>
           <h2 id="market-scan-title" className={chatStyles.panelTitle}>Markets and news</h2>

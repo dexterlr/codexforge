@@ -5,7 +5,6 @@ import type {
   CodexForgeFilesApiResponse,
 } from "./file-types";
 import {
-  CODEXFORGE_FILES_GENERATED_AT,
   CODEXFORGE_FILES_MAX_FILE_COUNT,
   CODEXFORGE_FILES_MAX_PREVIEW_LENGTH,
   buildDependencyTrace,
@@ -99,7 +98,7 @@ export async function buildCodexForgeFilesContext(
         dependencies: [],
         summary: "No files available in bounded read-only scan.",
       },
-      generatedAt: CODEXFORGE_FILES_GENERATED_AT,
+      generatedAt: result.generatedAt,
     };
   }
 
@@ -139,6 +138,6 @@ export async function buildCodexForgeFilesContext(
     previews,
     dependencyTrace,
     predictiveContext,
-    generatedAt: CODEXFORGE_FILES_GENERATED_AT,
+    generatedAt: result.generatedAt,
   };
 }

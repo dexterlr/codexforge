@@ -5,7 +5,6 @@ import type { CodexForgeBrainGraph } from "@/lib/codexforge/brain/graph";
 import {
   buildInsightQueue,
   buildKnowledgeTopology,
-  buildRecommendationFixtureQueue,
   buildRuntimeRecommendations,
   summarizeInsightQueue,
   type CodexForgeRuntimeInsight,
@@ -14,20 +13,17 @@ import { BrainInsightInspector } from "./brain-insight-inspector";
 import { buildStableReactKey } from "./brain-react-key";
 
 type BrainInsightQueuePanelProps = {
-  graph?: CodexForgeBrainGraph;
+  graph: CodexForgeBrainGraph;
 };
 
 export function BrainInsightQueuePanel({ graph }: BrainInsightQueuePanelProps) {
   const queue = useMemo(() => {
-    const useFixture = !graph || graph.nodes.length === 0;
-    if (useFixture) return buildRecommendationFixtureQueue();
     const recommendations = buildRuntimeRecommendations({
       graph,
-      events: [],
-      semanticTopology: buildKnowledgeTopology({ graph, events: [] }),
+      semanticTopology: buildKnowledgeTopology({ graph, now: graph.meta.updatedAt }),
       now: graph.meta.updatedAt,
-      limit: 18,
-    });
+      limit: 12,
+    }).filter(item => item.evidence.some(evidence => evidence.source !== "fixture"));
     return buildInsightQueue({ recommendations, generatedAt: graph.meta.updatedAt });
   }, [graph]);
   const [selectedId, setSelectedId] = useState<string | null>(null);

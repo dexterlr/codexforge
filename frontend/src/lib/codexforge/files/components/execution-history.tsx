@@ -7,6 +7,7 @@ export function ExecutionHistory({ file }: { file: CodexForgeFileNode }) {
   return (
     <section data-codexforge-execution-history style={panel}>
       <div style={eyebrow}>Execution history</div>
+      {file.executionHistory.length === 0 && <p style={body}>No recorded runs for this file.</p>}
       <div style={list}>
         {file.executionHistory.map((item) => (
           <article key={item.id} style={row}>

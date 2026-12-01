@@ -13,13 +13,7 @@ const { openRollout, readRollout, rolloutMatches } = require("./codexforge-brain
 
 const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
 const workspace = CODEXFORGE_PROJECT_ROOT;
-let bound = null;
-let held = null;
-let retired = null;
-let pending = null;
-let retryAt = 0;
-
-function catalogRollout(threadId) {
+function catalogRollout(threadId, workspace) {
   if (!path.isAbsolute(home) || history.comparablePath(fs.realpathSync.native(home)) !== history.comparablePath(home)) {
     throw new Error("Unexpected Codex home.");
   }
@@ -50,84 +44,92 @@ function namedFile(filename) {
   }
 }
 
-function closeHeld() {
-  if (held) fs.closeSync(held.fd);
-  held = null;
-}
+function createRolloutGuard(bound, workspace, authorized, onSaved = () => {}, started = 0) {
+  let held = null, retired = null, pending = null, retryAt = 0;
 
-function drainHeld() {
-  // The descriptor was acquired while the catalog and header agreed about both thread and workspace.
-  // It still names the original file if Codex removed it before our first filesystem notification.
-  retired = { filename: held.filename, identity: held.identity };
-  if (fs.fstatSync(held.fd, { bigint: true }).nlink > 1n) {
-    closeHeld();
-    return;
-  }
-  const messages = readRollout(held.fd, bound, workspace, history);
-  if (messages !== null) pending = extractCodexChatMemory(bound, messages);
-  closeHeld();
-}
-
-/** Called only by the standalone worker. Keep at most one shared-delete, read-only handle. */
-function guardRollout(threadId) {
-  if (bound !== threadId) {
-    closeHeld();
-    pending = null;
-    retired = null;
-    retryAt = 0;
-    bound = threadId;
-  }
-  if (!bound || boundThreadId() !== bound) return false;
-  if (Date.now() < retryAt) return false;
-  let filename;
-  try {
-    filename = catalogRollout(bound);
-  } catch {
-    // A catalog lock should leave a healthy handle alone. A disappeared path can already be drained.
-    if (!held && !pending) return false;
-    if (held && sameFile(held.identity, namedFile(held.filename))) return true;
-    filename = null;
+  function closeHeld() {
+    if (held) fs.closeSync(held.fd);
+    held = null;
   }
 
-  if (filename === undefined) {
-    // The still-existing catalog entry has changed workspace or format.
-    closeHeld();
-    pending = null;
-    return false;
-  }
-  const named = filename && namedFile(filename);
-  if (held && filename && history.comparablePath(filename) === history.comparablePath(held.filename) &&
-      sameFile(held.identity, named)) return true;
-  try {
-    if (held) drainHeld();
-    if (pending) {
-      if (boundThreadId() !== bound) return false;
-      if (pending.length) mergeRetainedChatMemory(bound, pending);
-      pending = null;
+  function drainHeld() {
+    // The descriptor was acquired while the catalog and header agreed about both thread and workspace.
+    // It still names the original file if Codex removed it before our first filesystem notification.
+    retired = { filename: held.filename, identity: held.identity };
+    if (fs.fstatSync(held.fd, { bigint: true }).nlink > 1n) {
+      closeHeld();
+      return;
     }
-    if (!filename || !named) return false;
-    // Never adopt a different file substituted at the previously authenticated pathname.
-    if (retired && history.comparablePath(retired.filename) === history.comparablePath(filename) &&
-        !sameFile(retired.identity, named)) return false;
-    const fd = openRollout(filename, home, bound, history);
-    if (fd === null) return false;
-    let keep = false;
+    const messages = readRollout(held.fd, bound, workspace, history);
+    if (messages !== null) pending = extractCodexChatMemory(bound, messages.filter(message => Date.parse(message.at) >= started));
+    closeHeld();
+  }
+
+  function poll(getPath = () => catalogRollout(bound, workspace)) {
+    if (!authorized()) return false;
+    if (Date.now() < retryAt) return false;
+    let filename;
     try {
-      const identity = fs.fstatSync(fd, { bigint: true });
-      if (identity.dev !== named.dev || identity.ino !== named.ino) return false;
-      if (!rolloutMatches(fd, bound, workspace, history) || boundThreadId() !== bound) return false;
-      held = { filename, fd, identity };
-      keep = true;
-      return true;
-    } finally {
-      if (!keep) fs.closeSync(fd);
+      filename = getPath();
+    } catch {
+      // A catalog lock should leave a healthy handle alone. A disappeared path can already be drained.
+      if (!held && !pending) return false;
+      if (held && sameFile(held.identity, namedFile(held.filename))) return true;
+      filename = null;
     }
-  } catch {
-    // Keep the verified handle on a read failure or only the filtered entries after a failed save.
-    // SQL/WAL events and the worker's periodic check both retry without creating extra handles.
-    retryAt = Date.now() + 1000;
-    return false;
+
+    if (filename === undefined) {
+      // The still-existing catalog entry has changed workspace or format.
+      closeHeld();
+      pending = null;
+      return false;
+    }
+    const named = filename && namedFile(filename);
+    if (held && filename && history.comparablePath(filename) === history.comparablePath(held.filename) &&
+        sameFile(held.identity, named)) return true;
+    try {
+      if (held) drainHeld();
+      if (pending) {
+        if (!authorized()) return false;
+        if (pending.length) { mergeRetainedChatMemory(bound, pending); onSaved(); }
+        pending = null;
+      }
+      if (!filename || !named) return false;
+      // Never adopt a different file substituted at the previously authenticated pathname.
+      if (retired && history.comparablePath(retired.filename) === history.comparablePath(filename) &&
+          !sameFile(retired.identity, named)) return false;
+      const fd = openRollout(filename, home, bound, history);
+      if (fd === null) return false;
+      let keep = false;
+      try {
+        const identity = fs.fstatSync(fd, { bigint: true });
+        if (identity.dev !== named.dev || identity.ino !== named.ino) return false;
+        if (!rolloutMatches(fd, bound, workspace, history) || !authorized()) return false;
+        held = { filename, fd, identity };
+        keep = true;
+        return true;
+      } finally {
+        if (!keep) fs.closeSync(fd);
+      }
+    } catch {
+      // Keep the verified handle on a read failure or only the filtered entries after a failed save.
+      // SQL/WAL events and the worker's periodic check both retry without creating extra handles.
+      retryAt = Date.now() + 1000;
+      return false;
+    }
   }
+
+  return { poll, close: closeHeld, hasPending: () => Boolean(held || pending) };
 }
 
-module.exports = { guardRollout };
+let linkedId, linkedGuard;
+function guardRollout(threadId) {
+  if (threadId !== linkedId) {
+    linkedGuard?.close();
+    linkedId = threadId;
+    linkedGuard = threadId ? createRolloutGuard(threadId, workspace, () => boundThreadId() === threadId) : null;
+  }
+  return linkedGuard?.poll() ?? false;
+}
+
+module.exports = { guardRollout, createRolloutGuard };

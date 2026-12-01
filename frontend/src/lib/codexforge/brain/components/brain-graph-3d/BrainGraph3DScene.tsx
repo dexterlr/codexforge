@@ -1,6 +1,6 @@
 "use client";
 
-import { Billboard, Line, OrbitControls, Sparkles, Text } from "@react-three/drei";
+import { Html, Line, OrbitControls, Sparkles } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type CSSProperties } from "react";
 import * as THREE from "three";
@@ -157,19 +157,21 @@ function BrainNodeMesh(props: {
         />
       </mesh>
       {props.entry.labelVisible ? (
-        <Billboard position={[0, props.entry.radius * (props.entry.selected ? 2.85 : 2.2), 0]}>
-          <Text
-            color={props.entry.selected ? "#f0f9ff" : "#bae6fd"}
-            fontSize={props.entry.selected ? 8.2 : 5.2}
-            anchorX="center"
-            anchorY="middle"
-            outlineColor="rgba(2,6,23,0.82)"
-            outlineWidth={0.18}
-            maxWidth={86}
-          >
-            {truncateText(getNodeLabel(props.entry), props.entry.selected ? 34 : 22)}
-          </Text>
-        </Billboard>
+        <Html
+          center
+          position={[0, props.entry.radius * (props.entry.selected ? 2.85 : 2.2), 0]}
+          pointerEvents="none"
+          zIndexRange={[2, 1]}
+          style={{
+            color: props.entry.selected ? "#f0f9ff" : "#bae6fd",
+            font: props.entry.selected ? "600 13px system-ui" : "11px system-ui",
+            textShadow: "0 1px 3px #020617, 0 0 4px #020617",
+            whiteSpace: "nowrap",
+            pointerEvents: "none",
+          }}
+        >
+          <span data-brain-node-label>{truncateText(getNodeLabel(props.entry), props.entry.selected ? 34 : 22)}</span>
+        </Html>
       ) : null}
     </group>
   );

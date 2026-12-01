@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CodexForgeAppShell } from "@/lib/codexforge/navigation-shell";
+import { CodexForgeBoundaryShell as CodexForgeAppShell } from "@/lib/codexforge/navigation-shell/components/CodexForgeBoundaryShell";
 
 export default function ProductNotFound() {
   return (

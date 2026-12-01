@@ -2,14 +2,7 @@ import type {
   CodexForgeBrainGraph,
   CodexForgeBrainNode,
 } from "@/lib/codexforge/brain/graph";
-import type {
-  CodexForgeBrainPanelDataAdapterResult,
-  CodexForgeBrainPanelDataReadiness,
-  CodexForgeBrainPanelId,
-  CodexForgeBrainPanelIntegrationSummary,
-  CodexForgeBrainQualitySummary,
-  CodexForgeBrainRuntimeSnapshot,
-} from "@/lib/codexforge/brain/runtime";
+import type { DevelopmentChatStatus } from "@/lib/codexforge/brain/learning/development-chat.server";
 
 export type CodexForgeBrainCommandMode =
   | "memory"
@@ -54,13 +47,7 @@ export type CodexForgeBrainCommandCenterProps = {
   selectedNodeId: string | null;
   selectedNode?: CodexForgeBrainNode | null;
   onSelectNode: (nodeId: string) => void;
-  runtimeSnapshot?: CodexForgeBrainRuntimeSnapshot | null;
-  panelData?: Partial<
-    Record<CodexForgeBrainPanelId, CodexForgeBrainPanelDataAdapterResult>
-  >;
-  panelReadiness?: Partial<
-    Record<CodexForgeBrainPanelId, CodexForgeBrainPanelDataReadiness>
-  >;
-  panelIntegrationSummary?: CodexForgeBrainPanelIntegrationSummary | null;
-  qualityGateSummary?: CodexForgeBrainQualitySummary | null;
+  source: "project-memory" | "reviewed-graph";
+  memoryStatus: DevelopmentChatStatus;
+  feedStatus: "loading" | "ready" | "error";
 };

@@ -10,6 +10,7 @@ import { buildStableReactKey } from "./brain-react-key";
 
 type BrainMemoryClustersPanelProps = {
   graph: CodexForgeBrainGraph;
+  onInspectNode?: (nodeId: string) => void;
   panelData?: CodexForgeBrainPanelDataAdapterResult;
 };
 
@@ -21,10 +22,10 @@ type VisualSummaryItem = {
   duplicateCount: number;
 };
 
-export function BrainMemoryClustersPanel({ graph, panelData }: BrainMemoryClustersPanelProps) {
+export function BrainMemoryClustersPanel({ graph, panelData, onInspectNode }: BrainMemoryClustersPanelProps) {
   const memoryNodes = graph.nodes.filter((node) => MEMORY_KINDS.has(node.kind));
-  const clusters = clusterMemorySignals({ nodes: memoryNodes, limit: 5 });
-  const pinned = memoryNodes.filter((node) => node.meta.pinned).slice(0, 4);
+  const clusters = clusterMemorySignals({ nodes: memoryNodes, limit: memoryNodes.length });
+  const pinned = memoryNodes.filter((node) => node.meta.pinned);
   const highConfidence = memoryNodes
     .filter((node) => node.meta.importance === "critical" || node.meta.importance === "high")
     .slice(0, 4);
@@ -46,7 +47,7 @@ export function BrainMemoryClustersPanel({ graph, panelData }: BrainMemoryCluste
           <div style={eyebrowStyle}>Cognitive memory</div>
           <h2 style={titleStyle}>Memory and knowledge clusters</h2>
         </div>
-        <BrainLiveDataBoundary panelId="memory" panelData={panelData} />
+        <BrainLiveDataBoundary panelId="memory" panelData={panelData} source={panelData?.source ?? "live"} status={panelData?.status ?? "ready"} />
       </div>
       <div style={metricGridStyle}>
         <Metric label="Readiness" value={memoryNodes.length > 0 ? "available" : "warming"} />
@@ -55,11 +56,27 @@ export function BrainMemoryClustersPanel({ graph, panelData }: BrainMemoryCluste
         <Metric label="Pinned" value={String(pinned.length)} />
       </div>
       <div style={twoColumnStyle}>
+        {clusters.map(cluster => (
+          <details key={cluster.id} style={listPanelStyle}>
+            <summary>{cluster.label} · {cluster.items.length} records</summary>
+            <ul style={listStyle}>
+              {cluster.items.map(node => (
+                <li key={node.id}>
+                  {onInspectNode
+                    ? <button type="button" style={recordButtonStyle} onClick={() => onInspectNode(node.id)}>{labelForNode(node)}</button>
+                    : labelForNode(node)}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
+      </div>
+      <div style={twoColumnStyle}>
         <List title="Cluster summaries" items={uniqueClusterSummaries} deduped />
-        <List title="Pinned concepts" items={pinned.map(labelForNode)} />
-        <List title="High-confidence concepts" items={highConfidence.map(labelForNode)} />
-        <List title="Stale concepts" items={stale.map(labelForNode)} />
-        <List title="Contradiction concepts" items={contradictions.map(labelForNode)} />
+        <List title="Pinned concepts" items={pinned.slice(0, 4).map(labelForNode)} />
+        <List title="High-importance records" items={highConfidence.map(labelForNode)} />
+        <List title="Archived records" items={stale.map(labelForNode)} />
+        <List title="Mentions of contradictions" items={contradictions.map(labelForNode)} />
       </div>
     </section>
   );
@@ -243,3 +260,5 @@ const titleStyle: CSSProperties = {
   fontSize: 18,
   lineHeight: 1.2,
 };
+
+const recordButtonStyle: CSSProperties = { background: "transparent", color: "#9cdcff", textAlign: "start", cursor: "pointer", border: 0, padding: "4px 0", overflowWrap: "anywhere" };

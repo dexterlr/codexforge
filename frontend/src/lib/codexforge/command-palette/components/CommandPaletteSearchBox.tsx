@@ -31,12 +31,14 @@ export function CommandPaletteSearchBox({
 }
 
 const input: CSSProperties = {
-  border: "1px solid rgba(125,211,252,0.22)",
-  background: "rgba(2,6,23,0.72)",
-  borderRadius: 8,
-  color: "#f8fafc",
-  fontSize: 15,
-  fontWeight: 750,
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface)",
+  borderRadius: "var(--shell-radius)",
+  color: "var(--shell-ink)",
+  fontSize: "1rem",
+  fontWeight: 550,
+  lineHeight: 1.5,
+  minHeight: "var(--shell-target-size)",
   minWidth: 0,
   padding: "13px 14px",
   width: "100%",

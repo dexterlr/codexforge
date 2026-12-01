@@ -17,3 +17,11 @@ Decision: Show past decisions, successes, and failures on the existing Brain and
 Worked: The Brain integration test saved a SQLite decision, linked both a success report and a later failure to it, and recalled all three when asked about SQLite. The same test distinguished a validated Creator artifact from a rejected attempt.
 
 The Brain's Windows background worker saves recognized decisions and reported outcomes from the linked Codex chat while the local server is off. Saved entries remain available after the chat is deleted. This file remains available for decisions made elsewhere. To add one, use a dated heading and a line beginning with `Decision:`, `Worked:`, or `Did not work:`.
+
+## 2026-12-01 — Jarvis cash balance after a purchase
+
+Decision: For the Jarvis purchase fixture, calculate in integer pence. The reserve limits how many items can be bought. It remains part of the closing cash balance.
+
+Worked: A local arithmetic check started with 6300 pence, reserved 1200, and bought four items at 1250 pence with one 75-pence fee. Closing cash was 1225 pence, of which 25 pence was free to spend. A fifth item would breach the reserve.
+
+Did not work: In the eight-task local review, GPT-OSS 120B with medium reasoning returned 25 pence for total remaining cash. That figure excluded the 1200-pence reserve.

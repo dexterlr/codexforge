@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { parseEmailDraftForDisplay } from "@/app/work-assistant/work-email-draft";
+import { OriginalGmailMessage } from "@/app/work-assistant/WorkEmailPanel";
+import type { GmailMessageSource } from "@/lib/codexforge/work-email/work-email-types";
 import {
   JARVIS_CHAT_MAX_TURNS,
   JARVIS_CHAT_MAX_TITLE_CHARACTERS,
@@ -10,16 +13,21 @@ import type {
   JarvisChatConversation,
   JarvisChatTurnState,
 } from "../jarvis-chat-types";
-import { WorkReplyText } from "./WorkReplyText";
+import { plainWorkText, WorkReplyText } from "./WorkReplyText";
+import { JarvisWorkReminder } from "./JarvisWorkReminder";
+import type { SimilarWorkReminder } from "../../brain/learning/similar-work";
 import styles from "./JarvisWorkConversation.module.css";
 
 type Props = Readonly<{
   conversation: JarvisChatConversation | null;
+  remindersByTurn: ReadonlyMap<string, SimilarWorkReminder[]>;
   draft: string;
   onDraft: (value: string) => void;
   onSend: () => void;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   loading: boolean;
+  runtimeModel: string | null;
+  runtimeLoading: boolean;
   busy: boolean;
   generating: boolean;
   canStop: boolean;
@@ -50,21 +58,82 @@ const turnUpdates: Record<JarvisChatTurnState, string> = {
 
 function displayChatTitle(conversation: JarvisChatConversation) {
   const { title } = conversation;
-  const firstLine = conversation.turns[0]?.userMessage.text.split("\n", 1)[0]?.replace(/\s+/gu, " ").trim();
-  if (!firstLine || firstLine.length <= JARVIS_CHAT_MAX_TITLE_CHARACTERS ||
-      !firstLine.startsWith(title) || conversation.auditEvents.some((event) => event.eventType === "conversation.renamed")) return title;
-  const nextCharacter = firstLine.codePointAt(title.length);
-  if (nextCharacter === undefined || title.length + String.fromCodePoint(nextCharacter).length <= JARVIS_CHAT_MAX_TITLE_CHARACTERS) return title;
+  const opening = conversation.turns[0]?.userMessage.text;
+  if (!opening || conversation.auditEvents.some(event => event.eventType === "conversation.renamed")) return title;
+  const firstLine = opening.split("\n", 1)[0].replace(/\s+/gu, " ").trim();
+  const generatedTitle = firstLine.slice(0, JARVIS_CHAT_MAX_TITLE_CHARACTERS).replace(/[\uD800-\uDBFF]$/u, "");
+  if (title !== generatedTitle) return title;
+  const email = parseEmailDraftForDisplay(opening);
+  if (email) {
+    const topic = (email.subject || email.request).replace(/\s+/gu, " ").trim();
+    if (topic.length <= JARVIS_CHAT_MAX_TITLE_CHARACTERS) return topic;
+    return topic.slice(0, JARVIS_CHAT_MAX_TITLE_CHARACTERS - 1).replace(/[\uD800-\uDBFF]$/u, "").trimEnd() + "…";
+  }
+  if (firstLine.length <= JARVIS_CHAT_MAX_TITLE_CHARACTERS) return title;
   const sentence = firstLine.match(/^.*?[.!?](?=\s|$)/u)?.[0];
   if (sentence && sentence.length <= title.length) return sentence;
   const wholeWords = /\s/u.test(firstLine[title.length]) ? title : title.replace(/\s+\S*$/u, "");
   return wholeWords.trimEnd() + "…";
 }
 
+function WorkUserText({ text, source }: { text: string; source?: GmailMessageSource }) {
+  const [showOriginal, setShowOriginal] = useState(false);
+  const email = parseEmailDraftForDisplay(text);
+  if (!email) return <p>{text}</p>;
+  return (
+    <>
+      <p>{email.request}</p>
+      <details className={styles.emailSource} onToggle={event => {
+        if (!event.currentTarget.open) setShowOriginal(false);
+      }}>
+        <summary>{email.subject ? `Source email · ${email.subject}` : "Source email"}</summary>
+        <p dir="auto">{email.source}</p>
+        {!source && <small>This message was saved without an inbox link.</small>}
+        {source && <button type="button" className={styles.secondary} aria-expanded={showOriginal}
+          onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? "Close original email" : "Open original email"}</button>}
+        {source && showOriginal && <OriginalGmailMessage source={source} />}
+      </details>
+    </>
+  );
+}
+
+function WorkReply({ text }: { text: string }) {
+  const [feedback, setFeedback] = useState("");
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function copyReply() {
+    try {
+      await navigator.clipboard.writeText(plainWorkText(text));
+      setFeedback("Copied.");
+    } catch {
+      setFeedback("Couldn’t copy. Select the reply and copy it manually.");
+    }
+  }
+
+  return (
+    <>
+      <div><WorkReplyText text={text} /></div>
+      <div className={styles.replyActions}>
+        <button type="button" onClick={copyReply}>Copy reply</button>
+        <span role="status">{feedback}</span>
+      </div>
+    </>
+  );
+}
+
+function RecordedModel({ model }: { model: string | null }) {
+  return <span className={styles.model}>{model ? <>Model <strong>{model}</strong></> : "Model not recorded"}</span>;
+}
+
 export function JarvisWorkConversation(props: Props) {
   const {
-    conversation, draft, onDraft, onSend, composerRef, loading, busy,
-    generating, canStop, canRecover, composerBlockedReason, executionReason,
+    conversation, remindersByTurn, draft, onDraft, onSend, composerRef, loading, busy,
+    runtimeModel, runtimeLoading, generating, canStop, canRecover, composerBlockedReason, executionReason,
     status, error, onRefresh, onCancel, onStop, onRecover, onNew,
   } = props;
   const id = useId();
@@ -86,7 +155,9 @@ export function JarvisWorkConversation(props: Props) {
   const helpId = id + "-help";
   const reasonId = id + "-reason";
   const countId = id + "-count";
+  const modelId = id + "-model";
   const blockedReason = atLimit ? "This chat is full. Start a new chat to continue." : composerBlockedReason;
+  const showNewModel = !running && !blockedReason;
 
   useEffect(() => {
     const list = transcript.current;
@@ -139,16 +210,22 @@ export function JarvisWorkConversation(props: Props) {
               <li key={turn.turnId} ref={turn.turnId === current?.turnId ? bottomTurn : undefined} className={styles.turn}>
                 <article className={styles.userMessage} aria-label="Your message">
                   <h3>You</h3>
-                  <p>{turn.userMessage.text}</p>
+                  <WorkUserText text={turn.userMessage.text} source={turn.userMessage.gmailSource} />
                 </article>
+                <JarvisWorkReminder reminders={remindersByTurn.get(turn.turnId)} />
                 {turn.assistantMessage ? (
                   <article ref={turn.turnId === current?.turnId ? latestReply : undefined} className={styles.reply} aria-label="Jarvis reply">
-                    <h3><span className={styles.monogram} aria-hidden="true">J</span>Jarvis</h3>
-                    <WorkReplyText text={turn.assistantMessage.text} />
+                    <header className={styles.replyHeading}>
+                      <h3><span className={styles.monogram} aria-hidden="true">J</span>Jarvis</h3>
+                      <RecordedModel model={turn.runBinding?.runtimeModel ?? null} />
+                    </header>
+                    <WorkReply text={turn.assistantMessage.text} />
                   </article>
                 ) : (
                   <p className={styles.turnUpdate}>
                     {turn.safeFailureMessage || turnUpdates[turn.state]}
+                    {!(turn.turnId === current?.turnId && (running || savedUnsent)) &&
+                      <RecordedModel model={turn.runBinding?.runtimeModel ?? null} />}
                   </p>
                 )}
               </li>
@@ -157,7 +234,10 @@ export function JarvisWorkConversation(props: Props) {
 
           {running && (
             <div className={styles.actionRow}>
-              <p role="status">{state === "stopping" ? "Stop requested." : "Generating a local reply…"}</p>
+              <div>
+                <p role="status">{state === "stopping" ? "Stop requested." : "Generating a local reply…"}</p>
+                <RecordedModel model={current?.runBinding?.runtimeModel ?? null} />
+              </div>
               <button type="button" className={styles.secondary} disabled={!canStop} onClick={onStop}>Stop response</button>
             </div>
           )}
@@ -173,7 +253,10 @@ export function JarvisWorkConversation(props: Props) {
             if (canSend) onSend();
           }}>
             {savedUnsent ? (
-              <p className={styles.help}>Send the saved message above to receive a local reply.</p>
+              <p className={styles.help} id={modelId}>
+                Send the saved message above to receive a local reply.
+                <RecordedModel model={current?.runBinding?.runtimeModel ?? null} />
+              </p>
             ) : (
               <>
                 <label htmlFor={followupId}>Ask a follow-up</label>
@@ -190,7 +273,7 @@ export function JarvisWorkConversation(props: Props) {
                     }
                   }}
                   aria-invalid={excess > 0}
-                  aria-describedby={[helpId, countId, !locked && !running && blockedReason && reasonId].filter(Boolean).join(" ")}
+                  aria-describedby={[helpId, countId, showNewModel && modelId, !locked && !running && blockedReason && reasonId].filter(Boolean).join(" ")}
                   rows={3}
                   placeholder="Ask for more detail, a different approach, or a revision…"
                 />
@@ -200,13 +283,17 @@ export function JarvisWorkConversation(props: Props) {
                     : `${draft.length} / ${JARVIS_CHAT_MAX_USER_MESSAGE_CHARACTERS} characters`}
                 </p>
                 <p id={helpId} className={styles.help}>Jarvis uses recent messages from this chat. Shift+Enter adds a new line.</p>
+                {showNewModel && <p className={styles.model} id={modelId}>
+                  Model for new messages · {runtimeModel ? <strong>{runtimeModel}</strong> : runtimeLoading ? "Loading…" : "Unavailable"}
+                </p>}
                 {!locked && !running && blockedReason && <p className={styles.hint} id={reasonId}>{blockedReason}</p>}
               </>
             )}
             {!locked && !running && executionReason && <p className={styles.hint}>{executionReason}</p>}
             <div className={styles.buttons}>
               {savedUnsent && <button type="button" className={styles.secondary} onClick={onCancel}>Cancel saved message</button>}
-              <button type="submit" className={styles.primary} disabled={!canSend}>Send</button>
+              <button type="submit" className={styles.primary} disabled={!canSend}
+                aria-describedby={savedUnsent || showNewModel ? modelId : undefined}>Send</button>
             </div>
           </form>
         </>

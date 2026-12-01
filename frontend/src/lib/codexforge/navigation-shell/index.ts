@@ -42,8 +42,8 @@ export {
 export {
   CodexForgeAppShell,
   UnifiedCodexForgeShell,
-  buildCodexForgeShellStableKey,
-} from "./components/CodexForgeAppShell";
+} from "./components/CodexForgeClientAppShell";
+export { buildCodexForgeShellStableKey } from "./components/CodexForgeAppShell";
 export { CodexForgeSidebar } from "./components/CodexForgeSidebar";
 export { CodexForgeTopbar } from "./components/CodexForgeTopbar";
 export { CodexForgeRouteSwitcher } from "./components/CodexForgeRouteSwitcher";

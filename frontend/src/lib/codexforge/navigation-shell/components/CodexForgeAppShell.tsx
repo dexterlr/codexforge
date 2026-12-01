@@ -1,9 +1,6 @@
-"use client";
-
 import type { CSSProperties } from "react";
 import { useMemo } from "react";
-import { usePathname } from "next/navigation";
-import { CodexForgeCommandPalette } from "@/lib/codexforge/command-palette";
+import { CodexForgeCommandPalette } from "@/lib/codexforge/command-palette/components/CodexForgeCommandPalette";
 import { buildCodexForgeNavigationRoutes } from "../navigation-route-registry";
 import { buildCodexForgeNavigationSections } from "../navigation-section-model";
 import { buildCodexForgeNavigationSafetyPosture } from "../navigation-safety-posture";
@@ -45,9 +42,8 @@ export function CodexForgeAppShell({
   showRightRailRouteGroups = false,
   showSafetyStrip = true,
   pageDensity,
-}: CodexForgeAppShellProps) {
-  const pathname = usePathname() ?? "/";
-  const resolvedPath = activePath ?? pathname;
+}: CodexForgeAppShellProps & { activePath: string }) {
+  const resolvedPath = activePath;
   const routes = useMemo(
     () => buildCodexForgeNavigationRoutes(routeAvailability),
     [routeAvailability]
@@ -110,6 +106,9 @@ export function CodexForgeAppShell({
       data-codexforge-app-shell="CodexForgeAppShell renders unified navigation shell local-first operator-safe no auto-fix no command execution without approval no file writes without approval preserve latest-message authority Main Pages God Tier UX Upgrade operator-grade navigation review-only UX upgrade"
       style={page}
     >
+      <a href="#codexforge-page-content" data-codexforge-skip-link>
+        Skip to page content
+      </a>
       <style>{`
         @media (max-width: 859px) {
           [data-codexforge-app-shell] > [data-codexforge-shell-layout] {
@@ -165,7 +164,12 @@ export function CodexForgeAppShell({
             style={resolvedDensity === "focus" || !resolvedShowRightRail ? focusDeck : deck}
             data-codexforge-shell-deck={resolvedShowRightRail ? "with-right-rail" : "single-column"}
           >
-            <div style={content} data-codexforge-shell-content-key={buildCodexForgeShellStableKey([activeRouteMatched ? routeState.activeRoute.href : resolvedPath, routeState.activeGroup])}>
+            <div
+              id="codexforge-page-content"
+              tabIndex={-1}
+              style={content}
+              data-codexforge-shell-content-key={buildCodexForgeShellStableKey([activeRouteMatched ? routeState.activeRoute.href : resolvedPath, routeState.activeGroup])}
+            >
               {children}
             </div>
             {resolvedShowRightRail ? (
@@ -212,20 +216,21 @@ const safeBodyText: CSSProperties = {
 
 const page: CSSProperties = {
   background:
-    "radial-gradient(760px 460px at 10% 5%, rgba(20,184,166,0.16), transparent 58%)," +
-    "radial-gradient(860px 520px at 84% 8%, rgba(14,165,233,0.14), transparent 58%)," +
-    "linear-gradient(180deg, #02040a 0%, #050814 100%)",
-  color: "#f8fafc",
-  fontFamily: "var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif",
+    "radial-gradient(760px 460px at 10% 5%, rgba(20,184,166,0.10), transparent 58%)," +
+    "radial-gradient(860px 520px at 84% 8%, rgba(14,165,233,0.09), transparent 58%)," +
+    "linear-gradient(180deg, #080e18 0%, var(--background) 100%)",
+  color: "var(--shell-ink)",
+  fontFamily: "var(--font-sans)",
   minHeight: "100vh",
   padding: "16px min(2.5vw, 28px) 24px",
+  position: "relative",
   ...safeText,
 };
 
 const shell: CSSProperties = {
   alignItems: "start",
   display: "grid",
-  gap: 16,
+  gap: "var(--shell-gap)",
   gridTemplateColumns: "clamp(244px, 18vw, 292px) minmax(0, 1fr)",
   margin: "0 auto",
   minWidth: 0,
@@ -245,14 +250,14 @@ const collapsedShell: CSSProperties = {
 
 const mainColumn: CSSProperties = {
   display: "grid",
-  gap: 12,
+  gap: "var(--shell-gap)",
   minWidth: 0,
 };
 
 const deck: CSSProperties = {
   alignItems: "start",
   display: "grid",
-  gap: 16,
+  gap: "var(--shell-gap)",
   gridTemplateColumns: "minmax(0, 1fr) clamp(260px, 19vw, 320px)",
   minWidth: 0,
   width: "100%",
@@ -260,7 +265,7 @@ const deck: CSSProperties = {
 
 const focusDeck: CSSProperties = {
   display: "grid",
-  gap: 16,
+  gap: "var(--shell-gap)",
   gridTemplateColumns: "minmax(0, 1fr)",
   minWidth: 0,
   width: "100%",
@@ -268,39 +273,39 @@ const focusDeck: CSSProperties = {
 
 const content: CSSProperties = {
   display: "grid",
-  gap: 16,
+  gap: "var(--shell-gap)",
   minWidth: 0,
+  scrollMarginTop: "var(--shell-gap)",
   width: "100%",
 };
 
 const sideRail: CSSProperties = {
   display: "grid",
-  gap: 12,
+  gap: "var(--shell-gap)",
   minWidth: 0,
 };
 
 const sessionPanel: CSSProperties = {
-  border: "1px solid rgba(148,163,184,0.13)",
-  background: "rgba(255,255,255,0.035)",
-  borderRadius: 8,
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface)",
+  borderRadius: "var(--shell-radius)",
   display: "grid",
   gap: 6,
   minWidth: 0,
-  padding: 11,
+  padding: 12,
 };
 
 const sessionLabel: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 11,
-  fontWeight: 900,
-  lineHeight: 1.2,
-  textTransform: "uppercase",
+  color: "var(--shell-ink)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 700,
+  lineHeight: 1.35,
 };
 
 const sessionText: CSSProperties = {
-  color: "#cbd5e1",
-  fontSize: 12,
-  lineHeight: 1.45,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
+  lineHeight: 1.5,
   margin: 0,
   ...safeBodyText,
 };

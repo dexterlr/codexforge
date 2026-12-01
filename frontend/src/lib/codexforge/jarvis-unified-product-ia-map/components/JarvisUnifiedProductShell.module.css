@@ -401,41 +401,43 @@
 }
 
 .liveAthenaCommandCenter {
+  --jarvis-shell-surface: #0a121d;
+  --jarvis-shell-raised: #0d1723;
+  --jarvis-shell-edge: #243545;
+  --jarvis-shell-text: #edf8fb;
+  --jarvis-shell-muted: #a7bdca;
+  --jarvis-shell-accent: #8de7dc;
   display: grid;
-  gap: 18px;
+  gap: 16px;
 }
 
 .liveAthenaHeader {
-  display: grid;
-  gap: 10px;
-  padding: 20px;
+  padding: clamp(16px, 2.3vw, 26px);
   border-radius: 18px;
-  border: 1px solid rgba(45, 212, 191, 0.18);
+  border: 1px solid var(--jarvis-shell-edge);
   background:
-    radial-gradient(circle at 12% 0%, rgba(20, 184, 166, 0.16), transparent 34%),
-    radial-gradient(circle at 88% 12%, rgba(251, 191, 36, 0.1), transparent 24%),
-    linear-gradient(145deg, rgba(7, 16, 28, 0.98), rgba(9, 17, 30, 0.92) 58%, rgba(12, 21, 38, 0.9));
+    radial-gradient(ellipse at 0% 0%, rgba(70, 161, 151, 0.15), transparent 64%),
+    linear-gradient(125deg, var(--jarvis-shell-raised), var(--jarvis-shell-surface) 74%);
+  box-shadow: inset 0 1px rgba(209, 248, 246, 0.04), 0 10px 28px rgba(0, 0, 0, 0.16);
 }
 
 .liveAthenaTitle {
   margin: 0;
-  color: #f8fbff;
-  font-size: clamp(1.9rem, 3vw, 2.6rem);
-  line-height: 1.04;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  font-family: "Sora", "Space Grotesk", "Segoe UI", sans-serif;
+  color: var(--jarvis-shell-text);
+  font: 700 clamp(2rem, 3.35vw, 3rem) / 1.04 var(--font-sans, system-ui, sans-serif);
+  letter-spacing: -0.045em;
 }
 
 .liveAthenaSummary,
 .liveAthenaSupport {
   margin: 0;
-  color: #bdd8e7;
-  line-height: 1.6;
+  color: var(--jarvis-shell-muted);
+  line-height: 1.55;
 }
 
 .liveAthenaSummary {
-  font-size: 1rem;
+  max-width: 52ch;
+  font-size: 0.95rem;
 }
 
 .liveAthenaSupport {
@@ -444,8 +446,8 @@
 
 .jarvisWorkspaceHeroLayout {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(320px, 0.75fr);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 0.5fr);
+  gap: 14px 26px;
   align-items: start;
   min-width: 0;
 }
@@ -456,48 +458,41 @@
   min-width: 0;
 }
 
-.jarvisWorkspaceFactGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
+.liveAthenaHeader .privateAlphaTechnicalDetails {
   min-width: 0;
-  margin: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--jarvis-shell-edge);
+  background: #0a141e;
 }
 
-.jarvisWorkspaceFact {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  padding: 11px 12px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-radius: 13px;
-  background: rgba(3, 12, 23, 0.72);
+.liveAthenaHeader .privateAlphaDetailsSummary {
+  padding: 12px 14px;
+  min-height: 44px;
+  color: var(--jarvis-shell-text);
+  font-weight: 650;
 }
 
-.jarvisWorkspaceFact dt {
-  color: #8fc9da;
-  font-size: 0.7rem;
-  font-weight: 700;
-  line-height: 1.35;
+.liveAthenaHeader .privateAlphaDetailsSummary::marker {
+  color: var(--jarvis-shell-muted);
 }
 
-.jarvisWorkspaceFact dd {
-  margin: 0;
-  color: #f4fbff;
-  font-size: 0.82rem;
-  font-weight: 700;
-  line-height: 1.42;
-  overflow-wrap: anywhere;
+.liveAthenaHeader .privateAlphaDetailsSummary:hover,
+.liveAthenaHeader .privateAlphaDetailsSummary:hover::marker {
+  color: var(--jarvis-shell-accent);
+}
+
+.liveAthenaHeader .privateAlphaDetailsBody {
+  padding: 0 14px 14px;
 }
 
 .jarvisFlowNavigation {
   min-width: 0;
-  padding-top: 2px;
 }
 
 .jarvisFlowList {
   display: grid;
-  grid-template-columns: repeat(6, minmax(116px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
   min-width: 0;
   margin: 0;
@@ -512,76 +507,87 @@
 .jarvisFlowLink {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 8px 9px;
-  border: 1px solid rgba(45, 212, 191, 0.15);
-  border-radius: 11px;
-  background: rgba(7, 25, 34, 0.58);
-  color: #d9f9f5;
-  font-size: 0.74rem;
-  font-weight: 700;
+  border: 1px solid var(--jarvis-shell-edge);
+  border-radius: 9px;
+  background: var(--jarvis-shell-raised);
+  color: var(--jarvis-shell-text);
+  font-size: 0.8rem;
+  font-weight: 600;
   line-height: 1.3;
   text-decoration: none;
-}
-
-.jarvisFlowNumber {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 auto;
-  border-radius: 999px;
-  background: rgba(45, 212, 191, 0.13);
-  color: #99f6e4;
-  font-size: 0.68rem;
 }
 
 .jarvisReviewShortcuts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding-top: 2px;
 }
 
-.jarvisReviewShortcutsLabel {
-  color: #91b7c8;
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-.jarvisReviewShortcut,
-.jarvisBackToTaskLink {
-  padding: 6px 9px;
-  border: 1px solid rgba(148, 163, 184, 0.15);
-  border-radius: 999px;
-  background: rgba(8, 16, 29, 0.7);
-  color: #c9e9f2;
-  font-size: 0.72rem;
-  font-weight: 700;
+.jarvisComposeShortcut,
+.jarvisReviewShortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--jarvis-shell-edge);
+  border-radius: 10px;
+  background: var(--jarvis-shell-raised);
+  color: var(--jarvis-shell-text);
+  font-size: 0.84rem;
+  font-weight: 650;
   line-height: 1.3;
   text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.jarvisComposeShortcut {
+  border-color: var(--jarvis-shell-accent);
+  background: var(--jarvis-shell-accent);
+  color: #07272b;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.25);
+}
+
+.jarvisComposeShortcut:hover {
+  background: #b3f3e9;
+}
+
+.jarvisReviewShortcut:hover,
+.jarvisFlowLink:hover {
+  border-color: #467e81;
+  background: #142431;
 }
 
 .jarvisReviewTools {
   display: grid;
-  gap: 13px;
+  gap: 14px;
   min-width: 0;
   padding: 18px;
-  border: 1px solid rgba(148, 163, 184, 0.13);
+  border: 1px solid var(--jarvis-shell-edge);
   border-radius: 18px;
-  background: rgba(5, 13, 25, 0.7);
+  background: var(--jarvis-shell-surface);
+  box-shadow: inset 0 1px rgba(209, 248, 246, 0.03);
   scroll-margin-top: 16px;
 }
 
 .jarvisReviewToolsHeader {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.jarvisReviewToolsHeader h2 {
+  color: var(--jarvis-shell-text);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: 1.23rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
 }
 
 .jarvisAdvancedTools {
@@ -591,6 +597,11 @@
   border-radius: 18px;
   background: rgba(5, 13, 25, 0.7);
   scroll-margin-top: 16px;
+}
+
+.liveAthenaCommandCenter .jarvisAdvancedTools {
+  border: 1px solid var(--jarvis-shell-edge);
+  background: var(--jarvis-shell-surface);
 }
 
 .jarvisAdvancedTools[open] {
@@ -650,65 +661,63 @@
   cursor: pointer;
 }
 
-.jarvisTechnicalQuickLink {
-  opacity: 0.78;
-  background: rgba(7, 15, 28, 0.5);
-}
-
 .liveAthenaQuickLinks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 10px;
 }
 
 .liveAthenaQuickLink {
+  position: relative;
   display: grid;
-  gap: 10px;
+  align-content: start;
+  gap: 6px;
   min-width: 0;
-  padding: 16px;
-  border-radius: 16px;
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  background: rgba(7, 15, 28, 0.76);
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--jarvis-shell-edge);
+  background: var(--jarvis-shell-raised);
   color: inherit;
   text-decoration: none;
-  transition:
-    transform 180ms ease,
-    border-color 180ms ease,
-    background 180ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.liveAthenaQuickLink:hover {
-  transform: translateY(-2px);
-  border-color: rgba(34, 211, 238, 0.28);
-  background: rgba(10, 20, 35, 0.9);
+.liveAthenaQuickLink::after {
+  position: absolute;
+  inset-block-start: 20px;
+  inset-inline-end: 16px;
+  width: 7px;
+  height: 7px;
+  border-block-start: 1.5px solid currentColor;
+  border-inline-end: 1.5px solid currentColor;
+  color: var(--jarvis-shell-muted);
+  transform: rotate(45deg);
+  content: "";
 }
 
-.liveAthenaQuickLinkHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
+.liveAthenaQuickLink:hover,
+.liveAthenaQuickLink:focus-visible {
+  border-color: #467e81;
+  background: #142431;
+}
+
+.liveAthenaQuickLink:hover::after,
+.liveAthenaQuickLink:focus-visible::after {
+  color: var(--jarvis-shell-accent);
 }
 
 .liveAthenaQuickLinkTitle {
   margin: 0;
-  color: #f6fbff;
-  font-size: 1rem;
+  padding-inline-end: 16px;
+  color: var(--jarvis-shell-text);
+  font-size: 0.96rem;
   line-height: 1.3;
-  font-weight: 700;
-}
-
-.liveAthenaQuickLinkRoute {
-  color: #8bd2e4;
-  font-size: 0.76rem;
-  line-height: 1.4;
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .liveAthenaQuickLinkSummary {
   margin: 0;
-  color: #a7c3d4;
+  color: var(--jarvis-shell-muted);
   font-size: 0.84rem;
   line-height: 1.55;
 }
@@ -1780,12 +1789,18 @@
 }
 
 .jarvisFlowLink:focus-visible,
+.jarvisComposeShortcut:focus-visible,
 .jarvisReviewShortcut:focus-visible,
-.jarvisBackToTaskLink:focus-visible,
+.jarvisReviewTools:focus-visible,
+.liveAthenaQuickLink:focus-visible,
+.liveAthenaHeader .privateAlphaDetailsSummary:focus-visible {
+  outline: 2px solid var(--jarvis-shell-accent) !important;
+  outline-offset: 3px !important;
+}
+
 .jarvisAdvancedToolsSummary:focus-visible,
 .jarvisAdvancedToolsButton:focus-visible,
 .jarvisAdvancedToolsLink:focus-visible,
-.liveAthenaQuickLink:focus-visible,
 .privateAlphaButton:focus-visible,
 .privateAlphaButtonSecondary:focus-visible,
 .privateAlphaButtonDanger:focus-visible,
@@ -1822,11 +1837,7 @@
 
 @media (max-width: 1180px) {
   .jarvisWorkspaceHeroLayout {
-    grid-template-columns: 1fr;
-  }
-
-  .jarvisFlowList {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 0.56fr);
   }
 }
 
@@ -1856,10 +1867,6 @@
   .privateAlphaTargetMeta,
   .privateAlphaProgressList {
     grid-template-columns: 1fr;
-  }
-
-  .jarvisFlowList {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .privateAlphaWorkspace {
@@ -1914,35 +1921,12 @@
     border-radius: 14px;
   }
 
-  .liveAthenaHeader,
-  .jarvisReviewTools,
   .privateAlphaTechnicalDetails {
     padding: 16px;
   }
 
-  .jarvisWorkspaceFactGrid,
-  .jarvisFlowList {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .jarvisFlowLink {
-    min-height: 40px;
-  }
-
-  .jarvisReviewShortcuts {
-    align-items: stretch;
-  }
-
-  .jarvisReviewShortcutsLabel {
-    flex-basis: 100%;
-  }
-
-  .jarvisReviewShortcut,
-  .jarvisBackToTaskLink {
-    display: inline-flex;
-    justify-content: center;
-    min-height: 36px;
-    align-items: center;
+  .jarvisReviewTools {
+    padding: 14px;
   }
 
   .privateAlphaStatusItem {
@@ -1950,8 +1934,7 @@
   }
 
   .privateAlphaButtonRow,
-  .privateAlphaRunRowHeader,
-  .liveAthenaQuickLinkHeader {
+  .privateAlphaRunRowHeader {
     flex-direction: column;
   }
 
@@ -1967,21 +1950,14 @@
   }
 }
 
-@media (max-width: 380px) {
-  .jarvisWorkspaceFactGrid,
-  .jarvisFlowList {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .heroGlow,
   .navCard,
   .workspaceCard,
   .diagnosticLink,
   .jarvisFlowLink,
+  .jarvisComposeShortcut,
   .jarvisReviewShortcut,
-  .jarvisBackToTaskLink,
   .liveAthenaQuickLink,
   .privateAlphaButton,
   .privateAlphaButtonSecondary,

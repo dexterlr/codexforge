@@ -22,6 +22,7 @@ export type {
 
 export {
   createEmptyGraph,
+  readBrainGraph,
   loadBrainGraph,
   saveBrainGraph,
 } from "./storage";

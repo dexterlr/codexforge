@@ -4,14 +4,14 @@
     "private": true,
     "scripts": {
         "predev": "npm run native:build",
-        "dev": "next dev",
+        "dev": "next dev --hostname 127.0.0.1",
         "native:build": "node ./scripts/build-codexforge-creator-native.cjs",
         "native:test": "npm run native:build && node ./scripts/smoke-codexforge-creator-native-filesystem.cjs",
         "build": "npm run native:build && next build",
-        "start": "next start",
+        "start": "next start --hostname 127.0.0.1",
         "lint": "eslint .",
         "typecheck": "tsc --noEmit",
-        "test": "npm run typecheck",
+        "test": "npm run typecheck && node --test ./src/lib/codexforge/jarvis-chat/jarvis-chat-envelope.test.cjs ./src/lib/codexforge/jarvis-chat/jarvis-chat-local-model-selection.test.cjs ./src/lib/codexforge/jarvis-chat/jarvis-chat-brain-routing.test.cjs ./src/lib/codexforge/chatgpt/accounts.test.cjs ./src/lib/codexforge/chatgpt/expert-review.test.cjs ./src/lib/codexforge/chatgpt/brain-teacher-policy.test.cjs ./src/lib/codexforge/chatgpt/brain-chat-router.test.cjs ./scripts/smoke-codexforge-brain-route-memory.cjs",
         "check": "npm run lint && npm run typecheck",
         "clean": "rimraf .next",
         "rebuild": "npm run clean && npm run build",
@@ -23,12 +23,15 @@
     "dependencies": {
         "@react-three/drei": "^10.7.7",
         "@react-three/fiber": "^9.6.1",
+        "html-to-text": "10.0.1",
+        "imapflow": "2.12.2",
         "next": "16.1.6",
         "react": "19.2.3",
         "react-dom": "19.2.3",
         "three": "^0.184.0"
     },
     "devDependencies": {
+        "@types/html-to-text": "9.0.4",
         "@types/node": "^20",
         "@types/react": "^19",
         "@types/react-dom": "^19",

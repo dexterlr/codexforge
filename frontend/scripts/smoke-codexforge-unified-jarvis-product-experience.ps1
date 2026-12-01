@@ -248,19 +248,22 @@ $landmarkBlock = [regex]::Match(
 ).Groups[1].Value
 Assert-True (-not [string]::IsNullOrWhiteSpace($landmarkBlock)) "Jarvis flow landmark fixture is present"
 Assert-InOrder $landmarkBlock @(
-  '{ href: "#jarvis-task-workspace", label: "Start / Chat" }',
-  '{ href: "#jarvis-model-data-boundary", label: "Model & Data" }',
-  '{ href: "#jarvis-result-output", label: "Messages" }',
-  '{ href: "#jarvis-current-run", label: "Current Turn" }',
-  '{ href: "#jarvis-plan-approval", label: "Approval / Control" }',
-  '{ href: "#jarvis-activity-audit", label: "Activity / Audit" }'
-) "Jarvis flow landmarks retain the normal-user sequence"
-Assert-Contains $livePanel 'label: "Conversation storage"' "Jarvis identifies bounded local conversation storage"
-Assert-Contains $livePanel 'value: "Bounded local history"' "Jarvis states the active history boundary"
+  'href: "#jarvis-task-workspace"',
+  'href: "#jarvis-result-output"',
+  'href: "#jarvis-current-run"',
+  'href: "#jarvis-model-data-boundary"',
+  'href: "#jarvis-activity-audit"',
+  'href: "#jarvis-advanced-tools"'
+) "Jarvis links to the persistent chat sections and advanced tools"
+Assert-Contains $livePanel 'Chats stay on this machine.' "Jarvis identifies local conversation storage"
+Assert-True (
+  $livePanel.Contains('href="#jarvis-chat-composer"') -and
+  $livePanel.Contains('href="#jarvis-review-tools"')
+) "Jarvis exposes direct jumps to the composer and project tools"
 Assert-Contains $chatPanel 'data-codexforge-jarvis-chat="canonical-local-first"' "Canonical chat exposes a stable product marker"
 Assert-True (([regex]::Matches($chatPanel, 'id="jarvis-task-workspace"')).Count -eq 1) "Jarvis exposes one canonical chat workspace landmark"
 Assert-Contains $chatPanel '<h2 id="jarvis-chat-panel-title" className={styles.panelTitle}>' "Canonical chat has a labelled feature heading"
-Assert-Contains $chatPanel 'Talk with Jarvis' "Canonical chat uses direct conversational product copy"
+Assert-True ([regex]::IsMatch($chatPanel, '<h2 id="jarvis-chat-panel-title"[^>]*>\s*Conversations\s*</h2>')) "Canonical chat identifies the conversation workspace"
 Assert-Contains $chatPanel 'id="jarvis-chat-composer"' "Message composer remains directly reachable"
 Assert-Contains $chatPanel '<label htmlFor="jarvis-chat-composer" className={styles.composerLabel}>' "Message composer has a programmatic label"
 Assert-Contains $chatPanel 'Message Jarvis' "Message composer tells the user what it controls"
@@ -269,14 +272,14 @@ Assert-Contains $chatPanel '<div><dt>Provider key</dt>' "Canonical chat exposes 
 Assert-Contains $chatPanel '<div><dt>Model key</dt>' "Canonical chat exposes its exact model key"
 Assert-Contains $chatPanel '<div><dt>Data boundary</dt>' "Canonical chat exposes its exact data boundary"
 Assert-Contains $chatPanel 'id="jarvis-current-run"' "Current conversation lifecycle remains directly reachable"
-Assert-Contains $chatPanel 'Current lifecycle' "Current conversation has an understandable operator heading"
+Assert-True ([regex]::IsMatch($chatPanel, '<h3\s+id="jarvis-chat-lifecycle-title"')) "Current conversation has its own heading"
 Assert-Contains $chatPanel 'id="jarvis-plan-approval"' "Approval and control actions remain directly reachable"
-Assert-Contains $chatPanel 'Review and control this turn' "Approval section explains the next explicit action"
+Assert-Contains $chatPanel '<h3 id="jarvis-chat-action-title" className={styles.sectionTitle}>Current request</h3>' "Approval section labels the current request"
 Assert-Contains $chatPanel 'id="jarvis-result-output"' "Conversation messages remain directly reachable"
-Assert-Contains $chatPanel '<h3 id="jarvis-chat-messages-title" className={styles.sectionTitle}>Messages</h3>' "Transcript uses an understandable messages heading"
+Assert-Contains $chatPanel 'aria-label="Messages"' "Transcript is labelled as Messages"
 Assert-Contains $chatPanel 'id="jarvis-activity-audit"' "Activity and audit remains directly reachable"
-Assert-Contains $chatPanel '<summary>Advanced run and audit details</summary>' "Advanced identifiers remain below the normal chat workflow"
-Assert-Contains $livePanel 'href="/jarvis#jarvis-task-workspace"' "Review tools provide a clear return to the always-visible main task workspace"
+Assert-Contains $chatPanel '<summary>Run and audit details</summary>' "Run and audit identifiers use a disclosure"
+Assert-True ([regex]::IsMatch($livePanel, '<a[^>]+href="#jarvis-task-workspace">Back to chat</a>')) "Project tools provide a clear return to the chat workspace"
 
 foreach ($chatLandmark in @(
   'id="jarvis-task-workspace"',
@@ -290,13 +293,13 @@ foreach ($chatLandmark in @(
 }
 Assert-InOrder $chatPanel @(
   'id="jarvis-task-workspace"',
-  'id="jarvis-model-data-boundary"',
   'id="jarvis-result-output"',
-  '<form className={styles.composer}',
   'id="jarvis-current-run"',
   'id="jarvis-plan-approval"',
-  'id="jarvis-activity-audit"'
-) "Canonical chat DOM keeps messages and composer ahead of lifecycle, explicit action, and advanced audit"
+  '<form className={styles.composer}',
+  'id="jarvis-activity-audit"',
+  'id="jarvis-model-data-boundary"'
+) "Canonical chat DOM puts the current request before the composer and places technical details below both"
 
 # The former working-loop run panel remains available only as a developer
 # diagnostic. Preserve its provider-classification safety assertions without
@@ -322,12 +325,12 @@ foreach ($destination in @(
 }
 Assert-InOrder $livePanel @(
   'title: "Project Files"',
-  'title: "Patch lifecycle"',
+  'title: "Patch Review"',
   'title: "Validation"',
   'title: "Activity & Audit"',
   'title: "Safety & Settings"',
   'title: "Video planning"',
-  'title: "Provider Details"'
+  'title: "Provider details"'
 ) "Review destinations keep workflow tools ahead of technical details"
 
 $primaryAreaBlock = [regex]::Match(
@@ -425,14 +428,17 @@ Assert-Contains $livePanel 'aria-labelledby="jarvis-workspace-title"' "Jarvis pr
 Assert-Contains $livePanel 'aria-label="Jarvis workspace sections"' "Jarvis flow navigation has an accessible label"
 Assert-Contains $livePanel 'aria-label="Jarvis review destinations"' "Jarvis review shortcuts have an accessible label"
 Assert-Contains $livePanel '<details className={styles.privateAlphaTechnicalDetails}>' "Hero model, data, approval, limits, and links begin in a native collapsed disclosure"
-Assert-Contains $livePanel 'Model, data, approval, limits, and workspace links' "Hero disclosure has a truthful accessible summary"
+Assert-Contains $livePanel 'About local chat' "Hero disclosure describes the local chat information it opens"
 Assert-Contains $livePanel '<nav' "Detailed review destinations use navigation semantics"
 Assert-Contains $livePanel 'aria-label="Jarvis project and review tools"' "Detailed review destinations have an accessible label"
 Assert-Contains $chatPanel 'aria-labelledby="jarvis-chat-panel-title"' "Canonical chat workspace is labelled by its visible heading"
 Assert-Contains $chatPanel '<details' "Canonical chat keeps exact model and data evidence in a native collapsed disclosure"
 Assert-Contains $chatPanel 'className={styles.boundarySummary}' "Canonical chat model and data disclosure uses its keyboard-focusable summary"
-Assert-Contains $chatPanel 'Local model and data boundary - Ollama local, gpt-oss:20b, local-machine, 4096 tokens, manual approval' "Collapsed model and data summary remains truthful and complete"
-Assert-Contains $chatPanel 'aria-busy={globalBusy}' "Canonical chat lifecycle exposes busy state accessibly"
+Assert-Contains $chatPanel 'Model for new messages · {newTurnModel}' "The model and data disclosure names the reported model for new turns"
+Assert-True (
+  $chatPanel.Contains('aria-busy={initialLoading}') -and
+  $chatPanel.Contains('id={GLOBAL_BUSY_REASON_ID} className={styles.busyNotice} role="status"')
+) "Canonical chat announces its busy state and marks loading history"
 Assert-Contains $chatPanel '<label htmlFor="jarvis-chat-composer" className={styles.composerLabel}>' "Canonical chat textarea has a programmatic label"
 Assert-Contains $chatPanel 'role="alert"' "Canonical chat error state is announced assertively"
 Assert-Contains $chatPanel 'role="status"' "Canonical chat success state is announced politely"
@@ -440,7 +446,7 @@ Assert-Contains $chatPanel 'role="log" aria-live="polite"' "Canonical transcript
 Assert-Contains $chatPanel 'aria-current={selectedId === summary.conversationId ? "page" : undefined}' "Selected conversation is exposed without relying on colour"
 Assert-Contains $chatPanel 'disabled={navigationLocked}' "Conversation navigation locks during exact local synchronization"
 Assert-Contains $chatPanel 'aria-describedby={navigationLocked ? GLOBAL_BUSY_REASON_ID : undefined}' "Disabled conversation navigation references its visible reason"
-Assert-Contains $chatPanel 'Messages and mutation controls remain unavailable until this exact local record is verified.' "Cross-chat loading state explains why controls remain unavailable"
+Assert-Contains $chatPanel 'You can write a message once the chat finishes loading.' "Cross-chat loading state explains why the composer is unavailable"
 Assert-Contains $chatCss '.primaryButton:focus-visible,' "Canonical chat controls retain visible keyboard focus"
 Assert-Contains $chatCss '.boundarySummary:focus-visible' "Collapsed model and data summary retains visible keyboard focus"
 Assert-Contains $chatCss '@media (prefers-reduced-motion: reduce)' "Canonical chat respects reduced-motion preferences"
@@ -472,12 +478,10 @@ Assert-Contains $productCss '@media (prefers-reduced-motion: reduce)' "Reduced-m
 $media1180Start = $productCss.IndexOf('@media (max-width: 1180px)', [System.StringComparison]::Ordinal)
 $media920Start = $productCss.IndexOf('@media (max-width: 920px)', [System.StringComparison]::Ordinal)
 $media640Start = $productCss.IndexOf('@media (max-width: 640px)', [System.StringComparison]::Ordinal)
-$media380Start = $productCss.IndexOf('@media (max-width: 380px)', [System.StringComparison]::Ordinal)
-Assert-True ($media1180Start -ge 0 -and $media920Start -gt $media1180Start -and $media640Start -gt $media920Start -and $media380Start -gt $media640Start) "Retained diagnostic CSS defines ordered historical responsive contracts"
+Assert-True ($media1180Start -ge 0 -and $media920Start -gt $media1180Start -and $media640Start -gt $media920Start) "Product CSS defines ordered responsive breakpoints"
 $media1180Block = $productCss.Substring($media1180Start, $media920Start - $media1180Start)
 $media920Block = $productCss.Substring($media920Start, $media640Start - $media920Start)
-$media640Block = $productCss.Substring($media640Start, $media380Start - $media640Start)
-$media380Block = $productCss.Substring($media380Start)
+$media640Block = $productCss.Substring($media640Start)
 $desktopCssBlock = $productCss.Substring(0, $media1180Start)
 Assert-True (
   [regex]::IsMatch(
@@ -519,27 +523,27 @@ Assert-InOrder $media920Block @(
   'display: contents;'
 ) "Retained diagnostic responsive wrappers release content in DOM order"
 Assert-NotMatches $media920Block '(?m)^\s*order\s*:' "Retained diagnostic workflow has no CSS order override that could diverge from screen-reader order"
-Assert-Contains $media1180Block '.jarvisWorkspaceHeroLayout {' "Medium desktop contract stacks the workspace hero"
-Assert-Contains $media1180Block 'grid-template-columns: repeat(3, minmax(0, 1fr));' "Medium desktop flow landmarks use three readable columns"
-Assert-Contains $media640Block 'grid-template-columns: repeat(2, minmax(0, 1fr));' "Mobile facts and flow remain compact without clipping"
+Assert-True ([regex]::IsMatch($media1180Block, '\.jarvisWorkspaceHeroLayout\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(220px, 0\.56fr\)')) "The desktop hero bounds the local chat details column"
+Assert-True ([regex]::IsMatch($desktopCssBlock, '\.jarvisReviewShortcuts\s*\{[^}]*flex-wrap:\s*wrap;')) "The main Jarvis shortcuts can wrap onto another line"
+Assert-True ([regex]::IsMatch($desktopCssBlock, '\.liveAthenaQuickLinks\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit, minmax\(min\(100%, 200px\), 1fr\)\);')) "Project tool cards fit within narrow screens"
 Assert-Contains $media640Block 'width: 100%;' "Mobile controls expand to usable width"
 Assert-Contains $media640Block 'flex: 1 1 120px;' "Mobile run-view tabs stay horizontal and wrapping for Left/Right semantics"
-Assert-Contains $media380Block 'grid-template-columns: 1fr;' "Very narrow screens collapse facts and flow to one column"
+Assert-True ([regex]::IsMatch($media920Block, '\.jarvisWorkspaceHeroLayout\s*\{[^}]*grid-template-columns:\s*1fr;')) "Narrow screens stack the workspace header in reading order"
 Assert-Contains $chatCss '.workspace {' "Canonical chat owns a responsive conversation workspace"
 Assert-Contains $chatCss 'grid-template-columns: minmax(220px, 0.7fr) minmax(0, 2.3fr);' "Canonical chat gives desktop history and transcript bounded columns"
 Assert-True ([regex]::IsMatch($chatCss, '(?s)@media \(max-width: 820px\).*?\.workspace\s*\{\s*grid-template-columns:\s*1fr;')) "Canonical chat collapses history and transcript to one column on mobile"
-Assert-True ([regex]::IsMatch($chatCss, '(?s)@media \(max-width: 560px\).*?\.boundaryGrid,.*?\.lifecycleMeta,.*?\.advancedGrid,.*?\.handoffEnvelope,.*?\.handoffProvenance\s*\{\s*grid-template-columns:\s*1fr;')) "Canonical chat facts and reviewed Creator handoff evidence collapse to one column on narrow mobile"
+Assert-True ([regex]::IsMatch($chatCss, '(?s)@media \(max-width: 560px\).*?\.boundaryGrid,\s*\.historyList,\s*\.advancedGrid,\s*\.handoffEnvelope,\s*\.handoffProvenance\s*\{\s*grid-template-columns:\s*1fr;')) "Canonical chat facts and reviewed Creator handoff evidence collapse to one column on narrow mobile"
 Assert-NotMatches $chatCss '(?m)^\s*order\s*:' "Canonical chat CSS does not reorder content away from DOM order"
 Assert-Contains $appShell '@media (max-width: 859px)' "Unified shell defines its narrow-screen breakpoint"
 Assert-Contains $appShell 'grid-template-columns: minmax(0, 1fr) !important;' "Unified shell becomes one column on narrow screens"
 Assert-Contains $mobileNav '@media (min-width: 860px)' "Mobile navigation is bounded to compact screens"
 
-Assert-Contains $livePanel 'value: "ollama-local::gpt-oss:20b"' "Jarvis displays the exact default local model"
-Assert-Contains $livePanel 'value: "local-machine"' "Jarvis displays the exact local-machine data boundary"
-Assert-Contains $livePanel 'value: "Manual approval, then separate execute"' "Jarvis displays the approval and execution boundary"
-Assert-Contains $livePanel '4096-token output ceiling' "Jarvis displays the exact local output ceiling"
+Assert-Contains $chatPanel 'runtime?.modelKey ?? runtimeUnavailableLabel' "Jarvis displays the reported model key or its unavailable status"
+Assert-Contains $chatPanel 'runtime?.dataBoundary ?? runtimeUnavailableLabel' "Jarvis displays the reported data boundary or its unavailable status"
+Assert-Contains $chatPanel 'After approval, you choose when to run it.' "Jarvis displays the approval and execution boundary"
+Assert-Contains $chatPanel '<div><dt>Output limit</dt><dd>{runtime ? <>{runtime.maximumOutputTokens.toLocaleString()} tokens</> : runtimeUnavailableLabel}</dd></div>' "Jarvis displays the reported output ceiling or its unavailable status"
 Assert-Contains $chatPanel 'Earlier messages are included only when you explicitly choose conversation context.' "Jarvis displays the opt-in context boundary"
-Assert-Contains $livePanel 'Nothing approves, executes, retries, or routes' "Jarvis displays the no-automatic-action safety posture"
+Assert-Contains $chatPanel 'Execution starts one local attempt. Automatic retries are off.' "Jarvis explains its one-attempt execution and retry boundary"
 Assert-Contains $chatPanel '<div><dt>Cost</dt><dd>No provider token charge</dd></div>' "Canonical chat displays its local cost boundary"
 Assert-Contains $chatPanel 'Approve this run' "Canonical chat keeps explicit approval visible"
 Assert-Contains $chatPanel 'Execute one response' "Canonical chat keeps execution separate from approval"

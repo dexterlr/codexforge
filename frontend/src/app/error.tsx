@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CodexForgeAppShell } from "@/lib/codexforge/navigation-shell";
+import { CodexForgeBoundaryShell as CodexForgeAppShell } from "@/lib/codexforge/navigation-shell/components/CodexForgeBoundaryShell";
 
 export default function ProductError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (

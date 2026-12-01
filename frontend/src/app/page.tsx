@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import { buildCodexForgeFilesContext } from "@/lib/codexforge/files/file-context";
-import OperatorHomePageClient from "./page-client";
-
-// The client page owns the canonical CodexForgeAppShell for this server-rendered route.
+import { buildCodexForgeWorkspaceSummary } from "@/lib/codexforge/files/server/project-files";
+import OperatorHomeContent from "./page-client";
 
 export const metadata: Metadata = {
   title: "Home",
@@ -10,14 +8,10 @@ export const metadata: Metadata = {
 };
 
 export default async function OperatorHomePage() {
-  const context = await buildCodexForgeFilesContext({ limit: 1 });
+  const workspace = await buildCodexForgeWorkspaceSummary();
   return (
-    <OperatorHomePageClient
-      workspace={{
-        root: context.summary.root,
-        fileCount: context.summary.totalFiles,
-        selectedFile: context.selectedFile?.path ?? null,
-      }}
+    <OperatorHomeContent
+      workspace={workspace}
     />
   );
 }

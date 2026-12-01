@@ -3,6 +3,7 @@ import "server-only";
 import {
   PrivateAlphaOllamaError,
   createPrivateAlphaOllamaClient,
+  createPrivateAlphaOllamaClientForSelection,
   type PrivateAlphaOllamaClient,
 } from "./private-alpha-ollama.server";
 import {
@@ -14,23 +15,26 @@ import {
   type PrivateAlphaProviderIdentity,
 } from "./private-alpha-provider.server";
 import {
-  PRIVATE_ALPHA_MAX_OUTPUT_TOKENS,
-  PRIVATE_ALPHA_PRODUCTION_MODEL,
-  PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
-} from "./private-alpha-validation";
+  PRIVATE_ALPHA_DEFAULT_LOCAL_MODEL_SELECTION,
+  type PrivateAlphaLocalModelSelection,
+} from "./private-alpha-local-models";
+import { PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID } from "./private-alpha-validation";
 
-const PRIVATE_ALPHA_OLLAMA_PROVIDER_IDENTITY: PrivateAlphaProviderIdentity =
-  Object.freeze({
+function buildPrivateAlphaOllamaProviderIdentity(
+  selection: PrivateAlphaLocalModelSelection
+): PrivateAlphaProviderIdentity {
+  return Object.freeze({
     providerId: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
     providerLabel: "Local Ollama",
-    modelId: PRIVATE_ALPHA_PRODUCTION_MODEL,
-    modelLabel: PRIVATE_ALPHA_PRODUCTION_MODEL,
-    modelKey: "ollama-local::gpt-oss:20b",
+    modelId: selection.runtimeModel,
+    modelLabel: selection.runtimeModel,
+    modelKey: selection.modelKey,
     locality: "local",
     dataBoundary: "local-machine",
     costClass: "local-no-provider-token-charge",
-    approvedMaximumOutputTokens: PRIVATE_ALPHA_MAX_OUTPUT_TOKENS,
+    approvedMaximumOutputTokens: selection.maximumOutputTokens,
   });
+}
 
 function freezeAvailability(
   availability: PrivateAlphaProviderAvailability
@@ -77,12 +81,19 @@ function normalizeProviderExecutionErrorCode(
 export function createPrivateAlphaOllamaProviderAdapter(
   options?: Readonly<{
     ollamaClient?: PrivateAlphaOllamaClient;
+    selection?: PrivateAlphaLocalModelSelection;
   }>
 ): PrivateAlphaProviderAdapter {
-  const ollamaClient = options?.ollamaClient ?? createPrivateAlphaOllamaClient();
+  const selection =
+    options?.selection ?? PRIVATE_ALPHA_DEFAULT_LOCAL_MODEL_SELECTION;
+  const ollamaClient =
+    options?.ollamaClient ??
+    (selection === PRIVATE_ALPHA_DEFAULT_LOCAL_MODEL_SELECTION
+      ? createPrivateAlphaOllamaClient()
+      : createPrivateAlphaOllamaClientForSelection(selection));
 
   return Object.freeze({
-    identity: PRIVATE_ALPHA_OLLAMA_PROVIDER_IDENTITY,
+    identity: buildPrivateAlphaOllamaProviderIdentity(selection),
 
     async getAvailability() {
       const availability = await ollamaClient.getAvailability();

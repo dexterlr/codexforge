@@ -84,7 +84,13 @@ export function NormalProductFrame({
                 : "No project files are currently available in the bounded workspace."}
             </span>
             {workspace.selectedFile ? (
-              <span style={cardCopy}>Selected file: {workspace.selectedFile}</span>
+              <span style={cardCopy}>
+                Selected file: {activePath === "/files" ? workspace.selectedFile : (
+                  <Link href={{ pathname: "/files", query: { file: workspace.selectedFile } }} style={{ color: "#7dd3fc" }}>
+                    {workspace.selectedFile}
+                  </Link>
+                )}
+              </span>
             ) : null}
           </section>
         ) : null}
@@ -146,9 +152,9 @@ const shell: CSSProperties = {
 
 const hero: CSSProperties = {
   background:
-    "radial-gradient(520px 240px at 8% 0%, rgba(45,212,191,0.12), transparent 65%), rgba(8,13,28,0.82)",
-  border: "1px solid rgba(94,234,212,0.2)",
-  borderRadius: 12,
+    "radial-gradient(520px 240px at 8% 0%, rgba(45,212,191,0.08), transparent 65%), var(--shell-surface)",
+  border: "1px solid var(--shell-edge)",
+  borderRadius: "var(--shell-radius)",
   display: "grid",
   gap: 16,
   minWidth: 0,
@@ -157,26 +163,26 @@ const hero: CSSProperties = {
 
 const copy: CSSProperties = { display: "grid", gap: 8, minWidth: 0 };
 const eyebrowRow: CSSProperties = { alignItems: "center", display: "flex", flexWrap: "wrap", gap: 8 };
-const eyebrow: CSSProperties = { color: "#5eead4", fontSize: 11, fontWeight: 950, letterSpacing: ".08em", textTransform: "uppercase" };
-const pill: CSSProperties = { border: "1px solid", borderRadius: 999, fontSize: 11, fontWeight: 900, lineHeight: 1.2, padding: "5px 8px" };
-const title: CSSProperties = { fontSize: "clamp(30px, 5vw, 52px)", letterSpacing: "-0.035em", lineHeight: 1.02, margin: 0, overflowWrap: "anywhere" };
-const purpose: CSSProperties = { color: "#cbd5e1", fontSize: 15, lineHeight: 1.6, margin: 0, maxWidth: 840, overflowWrap: "anywhere" };
+const eyebrow: CSSProperties = { color: "var(--shell-accent)", fontSize: "var(--shell-meta-size)", fontWeight: 720 };
+const pill: CSSProperties = { border: "1px solid", borderRadius: 999, fontSize: "var(--shell-meta-size)", fontWeight: 700, lineHeight: 1.35, padding: "5px 9px" };
+const title: CSSProperties = { fontSize: "clamp(1.875rem, 5vw, 3.25rem)", letterSpacing: "-0.025em", lineHeight: 1.12, margin: 0, overflowWrap: "anywhere" };
+const purpose: CSSProperties = { color: "var(--shell-muted)", fontSize: "1rem", lineHeight: 1.6, margin: 0, maxWidth: "70ch", overflowWrap: "anywhere" };
 
 const workspaceCard: CSSProperties = {
-  background: "rgba(15,23,42,0.68)",
-  border: "1px solid rgba(148,163,184,0.16)",
-  borderRadius: 10,
+  background: "var(--shell-surface-raised)",
+  border: "1px solid var(--shell-edge)",
+  borderRadius: "var(--shell-radius)",
   display: "grid",
   gap: 5,
   minWidth: 0,
   padding: 13,
 };
-const cardLabel: CSSProperties = { color: "#94a3b8", fontSize: 11, fontWeight: 900, textTransform: "uppercase" };
-const workspaceRoot: CSSProperties = { color: "#f8fafc", fontFamily: "var(--font-geist-mono), ui-monospace, monospace", fontSize: 12, lineHeight: 1.5, overflowWrap: "anywhere" };
-const cardCopy: CSSProperties = { color: "#cbd5e1", fontSize: 12, lineHeight: 1.45, overflowWrap: "anywhere" };
+const cardLabel: CSSProperties = { color: "var(--shell-muted)", fontSize: "var(--shell-meta-size)", fontWeight: 700 };
+const workspaceRoot: CSSProperties = { color: "var(--shell-ink)", fontFamily: "var(--font-mono)", fontSize: "0.875rem", lineHeight: 1.5, overflowWrap: "anywhere" };
+const cardCopy: CSSProperties = { color: "var(--shell-muted)", fontSize: "var(--shell-text-size)", lineHeight: 1.5, overflowWrap: "anywhere" };
 
 const actions: CSSProperties = { alignItems: "stretch", display: "flex", flexWrap: "wrap", gap: 8, minWidth: 0 };
-const linkBase: CSSProperties = { alignItems: "center", borderRadius: 9, display: "inline-flex", fontSize: 13, fontWeight: 900, justifyContent: "center", lineHeight: 1.3, minHeight: 42, padding: "10px 14px", textAlign: "center", textDecoration: "none" };
-const primaryLink: CSSProperties = { ...linkBase, background: "#5eead4", border: "1px solid #5eead4", color: "#042f2e" };
-const secondaryLink: CSSProperties = { ...linkBase, background: "rgba(15,23,42,0.72)", border: "1px solid rgba(125,211,252,0.2)", color: "#dbeafe" };
+const linkBase: CSSProperties = { alignItems: "center", borderRadius: "var(--shell-radius)", display: "inline-flex", fontSize: "var(--shell-text-size)", fontWeight: 720, justifyContent: "center", lineHeight: 1.4, minHeight: "var(--shell-target-size)", padding: "10px 14px", textAlign: "center", textDecoration: "none" };
+const primaryLink: CSSProperties = { ...linkBase, background: "var(--shell-accent)", border: "1px solid var(--shell-accent)", color: "#092c31" };
+const secondaryLink: CSSProperties = { ...linkBase, background: "var(--shell-surface-raised)", border: "1px solid var(--shell-edge)", color: "var(--shell-ink)" };
 const content: CSSProperties = { display: "grid", gap: 16, minWidth: 0 };

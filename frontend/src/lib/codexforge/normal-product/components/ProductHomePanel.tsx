@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { NormalProductFrame, type NormalProductWorkspaceContext } from "./NormalProductFrame";
 
 const QUICK_LINKS = [
+  { href: "/brain", label: "Brain", copy: "Find project decisions and see which checks passed or failed." },
   { href: "/video-projects", label: "Projects", copy: "Confirm the bounded workspace and project setup path." },
   { href: "/files", label: "Files", copy: "Browse the approved project root without writing files." },
   { href: "/patch-preview-workbench", label: "Patch lifecycle", copy: "Understand explicit proposal, approval, application, and recovery boundaries; prepare real previews in Files." },
@@ -21,7 +22,7 @@ const FIRST_RUN_STEPS = [
 
 const CREATOR_MODES = [
   { label: "General assistant", state: "Available with limits", copy: "Jarvis supports reviewed local-first text and code tasks through the guarded run loop." },
-  { label: "Website and app creation", state: "Available with limits", copy: "Static Website/Browser App v0 is connected for one manually approved local generation, strict validation, isolated preview, one repair, and bounded export. It does not provide backend, deployment, or packages." },
+  { label: "Website and app creation", state: "Available with limits", copy: "Static Website/Browser App v0 is connected for one manually approved local generation, strict validation, isolated preview, one repair, and bounded export. It does not provide backend, deployment, or packages.", href: "/jarvis-websites" },
   { label: "Browser-game creation", state: "Not connected yet", copy: "Playable generation, gameplay validation, assets, and packaging are future work." },
   { label: "Server and API creation", state: "Not connected yet", copy: "Scaffolding, local launch, health checks, storage, and tests are not yet an operational pipeline." },
   { label: "Video creation", state: "Planning only", copy: "Planning templates exist, but generation, timeline rendering, revision, and export are not connected or validated." },
@@ -92,7 +93,9 @@ export function ProductHomePanel({ workspace }: { workspace: NormalProductWorksp
           {CREATOR_MODES.map((mode) => (
             <article key={mode.label} style={plainCard}>
               <div style={cardHeadingRow}>
-                <strong style={cardTitle}>{mode.label}</strong>
+                <strong style={cardTitle}>
+                  {"href" in mode ? <Link href={mode.href} style={{ color: "#7dd3fc", textUnderlineOffset: 3 }}>{mode.label}</Link> : mode.label}
+                </strong>
                 <span style={mode.state === "Available with limits" ? availablePill : unavailablePill}>{mode.state}</span>
               </div>
               <p style={bodyCopy}>{mode.copy}</p>

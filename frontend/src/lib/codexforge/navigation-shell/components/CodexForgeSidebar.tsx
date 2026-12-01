@@ -71,15 +71,12 @@ export function CodexForgeSidebar({
       data-codexforge-sidebar="CodexForgeSidebar renders CodexForge Primary Navigation, README, and Workspace Layout Upgrade markers; god-tier product shell consolidation; primary navigation product areas: Home / Operator Cockpit, Generate, Projects, Assets, Providers, Workflows, Trading, Audit / Runs, Settings / Safety, Developer / Checkpoints; phase checkpoint routes remain preserved; phase checkpoint routes do not dominate primary navigation"
       style={{ ...sidebar, ...(compact ? compactSidebar : null) }}
     >
-      <Link href="/" style={brand}>
+      <Link href="/" aria-label="CodexForge home" style={{ ...brand, ...(compact ? compactBrand : null) }}>
         <span aria-hidden="true" style={mark} />
-        <span style={{ ...brandText, ...(compact ? visuallyQuietBrand : null) }}>
-          <strong style={brandTitle}>CodexForge</strong>
-          <span style={brandSubtitle}>Unified shell</span>
-        </span>
+        {compact ? null : <strong style={brandTitle}>CodexForge</strong>}
       </Link>
 
-      <nav style={nav}>
+      <nav aria-label="Product navigation" style={nav}>
         <div style={sectionBlock}>
           <div style={{ ...sectionLabel, ...(compact ? compactSectionLabel : null) }}>Primary</div>
           {primaryAreaRoutes.map((entry) => renderPrimaryAreaLink(entry.area, entry.route, activeHref, compact, showBadges))}
@@ -155,7 +152,7 @@ function renderPrimaryAreaLink(
       }}
     >
       <span style={routeLabel}>{area.label}</span>
-      {showBadges && !compact ? <span style={badge}>{area.badge}</span> : null}
+      {showBadges && !compact && isDistinctBadge(area.label, area.badge) ? <span style={badge}>{area.badge}</span> : null}
     </Link>
   );
 }
@@ -178,22 +175,20 @@ function renderRouteLink(
       }}
     >
       <span style={routeLabel}>{route.shortLabel}</span>
-      {showBadges && !compact ? <span style={badge}>{route.badge}</span> : null}
+      {showBadges && !compact && isDistinctBadge(route.shortLabel, route.badge) ? <span style={badge}>{route.badge}</span> : null}
     </Link>
   );
 }
 
-const safeText: CSSProperties = {
-  minWidth: 0,
-  overflowWrap: "normal",
-  wordBreak: "normal",
-};
+function isDistinctBadge(label: string, badgeText: string): boolean {
+  return !label.toLowerCase().includes(badgeText.toLowerCase());
+}
 
 const sidebar: CSSProperties = {
   alignSelf: "start",
-  border: "1px solid rgba(148,163,184,0.14)",
-  background: "linear-gradient(180deg, rgba(8,13,28,0.94), rgba(2,6,23,0.82))",
-  borderRadius: 8,
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface)",
+  borderRadius: "var(--shell-radius)",
   display: "grid",
   gap: 12,
   minWidth: 0,
@@ -211,14 +206,9 @@ const compactSidebar: CSSProperties = {
 };
 
 const compactLink: CSSProperties = {
-  gridTemplateColumns: "minmax(0, 1fr)",
-  justifyItems: "center",
+  justifyContent: "center",
   padding: "8px 6px",
   textAlign: "center",
-};
-
-const visuallyQuietBrand: CSSProperties = {
-  display: "none",
 };
 
 const compactSectionLabel: CSSProperties = {
@@ -228,40 +218,33 @@ const compactSectionLabel: CSSProperties = {
 
 const brand: CSSProperties = {
   alignItems: "center",
-  color: "#f8fafc",
+  color: "var(--shell-ink)",
   display: "flex",
-  gap: 9,
+  gap: 10,
+  minHeight: "var(--shell-target-size)",
   minWidth: 0,
+  paddingInline: 4,
   textDecoration: "none",
 };
 
-const mark: CSSProperties = {
-  background: "linear-gradient(135deg, rgba(20,184,166,0.95), rgba(14,165,233,0.88))",
-  borderRadius: 8,
-  boxShadow: "0 12px 36px rgba(20,184,166,0.16)",
-  flex: "0 0 auto",
-  height: 28,
-  width: 28,
+const compactBrand: CSSProperties = {
+  justifyContent: "center",
 };
 
-const brandText: CSSProperties = {
-  display: "grid",
-  gap: 2,
-  lineHeight: 1.1,
-  ...safeText,
+const mark: CSSProperties = {
+  background: "linear-gradient(145deg, var(--shell-accent), #4b949b)",
+  borderRadius: 9,
+  boxShadow: "inset 0 1px rgba(255, 255, 255, 0.22)",
+  flex: "0 0 auto",
+  height: 30,
+  width: 30,
 };
 
 const brandTitle: CSSProperties = {
-  fontSize: 15,
-  letterSpacing: 0,
-  ...safeText,
-};
-
-const brandSubtitle: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 11,
-  fontWeight: 760,
-  ...safeText,
+  fontSize: "1.05rem",
+  letterSpacing: "-0.025em",
+  lineHeight: 1.2,
+  overflowWrap: "anywhere",
 };
 
 const nav: CSSProperties = {
@@ -277,76 +260,73 @@ const sectionBlock: CSSProperties = {
 };
 
 const sectionLabel: CSSProperties = {
-  color: "#7dd3fc",
-  fontSize: 10,
-  fontWeight: 900,
-  lineHeight: 1.2,
-  padding: "0 6px",
-  textTransform: "uppercase",
-  ...safeText,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 650,
+  lineHeight: 1.35,
+  paddingInline: 8,
+  overflowWrap: "anywhere",
 };
 
 const linkBase: CSSProperties = {
   alignItems: "center",
-  borderRadius: 8,
-  display: "grid",
-  gap: 6,
-  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 48px)",
+  border: "1px solid transparent",
+  borderRadius: 10,
+  display: "flex",
+  flexWrap: "wrap",
+  gap: "4px 8px",
+  justifyContent: "space-between",
+  minHeight: "var(--shell-target-size)",
   minWidth: 0,
-  padding: "8px 9px",
+  padding: "8px 10px",
   textDecoration: "none",
 };
 
 const link: CSSProperties = {
   ...linkBase,
-  color: "#cbd5e1",
+  color: "var(--shell-ink)",
 };
 
 const activeLink: CSSProperties = {
   ...linkBase,
-  background: "rgba(20,184,166,0.13)",
-  border: "1px solid rgba(45,212,191,0.22)",
-  color: "#f8fafc",
+  background: "var(--shell-active)",
+  border: "1px solid var(--shell-active-edge)",
+  boxShadow: "inset 2px 0 var(--shell-accent)",
+  color: "var(--shell-accent)",
 };
 
 const routeLabel: CSSProperties = {
-  display: "block",
-  fontSize: 12,
-  fontWeight: 850,
-  lineHeight: 1.25,
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-  ...safeText,
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 600,
+  lineHeight: 1.3,
+  maxWidth: "100%",
+  overflowWrap: "anywhere",
 };
 
 const badge: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 10,
-  fontWeight: 850,
-  lineHeight: 1.2,
-  maxWidth: 54,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 500,
+  lineHeight: 1.3,
+  maxWidth: "100%",
   overflowWrap: "anywhere",
-  overflow: "hidden",
-  textAlign: "right",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
 };
 
 const advancedDetails: CSSProperties = {
-  borderTop: "1px solid rgba(148,163,184,0.12)",
+  borderTop: "1px solid var(--shell-edge)",
   minWidth: 0,
-  paddingTop: 8,
+  paddingTop: 4,
 };
 
 const advancedSummary: CSSProperties = {
-  color: "#cbd5e1",
+  color: "var(--shell-ink)",
   cursor: "pointer",
-  fontSize: 11,
-  fontWeight: 900,
-  lineHeight: 1.2,
-  padding: "0 6px",
-  textTransform: "uppercase",
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 600,
+  lineHeight: 1.35,
+  minHeight: "var(--shell-target-size)",
+  overflowWrap: "anywhere",
+  padding: "11px 8px",
 };
 
 const advancedStack: CSSProperties = {
@@ -364,9 +344,9 @@ const diagnosticsBlock: CSSProperties = {
 };
 
 const diagnosticsText: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 11,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
   lineHeight: 1.4,
-  margin: "0 6px",
+  margin: "0 8px",
   overflowWrap: "anywhere",
 };

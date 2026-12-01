@@ -5,12 +5,30 @@ import path from "node:path";
 import { openCreatorNativeRoot } from "../../creator/creator-native-filesystem.server";
 import { resolveJarvisCreatorRuntimeIdentity } from "../../jarvis-chat/jarvis-creator-runtime-identity.server";
 import { CODEXFORGE_PROJECT_ROOT } from "../../server-safe-paths";
-import { readCodexHistory } from "./codex-history.server";
+import { readCodexHistory, readCodexReportSource } from "./codex-history.server";
 import { extractCodexChatMemory, type ProjectMemoryEntry } from "./project-learning";
 import { mergeRetainedChatMemory, readAllRetainedChatMemory } from "./retained-chat-memory.server";
+import { projectCaptureSince } from "./project-capture-policy.server";
+import type { RepeatedOutcome } from "./outcome-identity";
 
-export type DevelopmentChatStatus = "unconfigured" | "connected" | "unavailable" | "retained" | "storage-error";
-export type ProjectMemoryFeed = { result: ProjectMemoryEntry[]; developmentChatStatus: DevelopmentChatStatus };
+export type DevelopmentChatStatus = "unconfigured" | "connected" | "unavailable" | "retained" | "storage-error" | "watching";
+export type ProjectMemoryFeed = {
+  result: ProjectMemoryEntry[];
+  developmentChatStatus: DevelopmentChatStatus;
+  projectCaptureEnabled?: boolean;
+  repeats?: RepeatedOutcome[];
+};
+
+export function openCodexReport(feed: ProjectMemoryFeed, id: string) {
+  if (resolveJarvisCreatorRuntimeIdentity().testSuffix) return null;
+  const entry = feed.result.find(item => item.id === id) ?? feed.repeats?.find(pair => pair.repeat.id === id)?.repeat;
+  if (!entry) return null;
+  try {
+    return readCodexReportSource(process.env.CODEX_HOME || path.join(homedir(), ".codex"), CODEXFORGE_PROJECT_ROOT, entry);
+  } catch {
+    return null;
+  }
+}
 
 export function boundThreadId(): string | null {
   try {
@@ -36,10 +54,34 @@ function savedFeed(fallback: "unavailable" | "unconfigured" | "storage-error"): 
     const result = readAllRetainedChatMemory();
     return {
       result,
-      developmentChatStatus: result.length && fallback !== "storage-error" ? "retained" : fallback,
+      developmentChatStatus: fallback === "storage-error" ? fallback : projectCaptureSince() !== null
+        ? "watching" : result.length ? "retained" : fallback,
     };
   } catch {
     return { result: [], developmentChatStatus: "storage-error" };
+  }
+}
+
+type LinkedCapture =
+  | { status: "connected"; entries: ProjectMemoryEntry[] }
+  | { status: "unavailable" | "storage-error" };
+
+/** Capture this binding without scanning unrelated archived chats on the server's event loop. */
+export function captureLinkedChat(threadId: string): LinkedCapture {
+  if (resolveJarvisCreatorRuntimeIdentity().testSuffix) return { status: "unavailable" };
+  let entries: ProjectMemoryEntry[];
+  try {
+    const home = process.env.CODEX_HOME || path.join(homedir(), ".codex");
+    const messages = readCodexHistory(home, threadId, CODEXFORGE_PROJECT_ROOT);
+    if (!messages) return { status: "unavailable" };
+    entries = extractCodexChatMemory(threadId, messages);
+  } catch {
+    return { status: "unavailable" };
+  }
+  try {
+    return { status: "connected", entries: mergeRetainedChatMemory(threadId, entries) };
+  } catch {
+    return { status: "storage-error" };
   }
 }
 
@@ -47,22 +89,17 @@ export async function readDevelopmentChatMemory(): Promise<ProjectMemoryFeed> {
   // Test workspaces must never pick up a user's desktop history.
   if (resolveJarvisCreatorRuntimeIdentity().testSuffix) return { result: [], developmentChatStatus: "unconfigured" };
   let threadId: string | null;
-  let entries: ProjectMemoryEntry[];
   try {
     threadId = boundThreadId();
-    if (!threadId) return savedFeed("unconfigured");
-    const home = process.env.CODEX_HOME || path.join(homedir(), ".codex");
-    const messages = readCodexHistory(home, threadId, CODEXFORGE_PROJECT_ROOT);
-    if (!messages) return savedFeed("unavailable");
-    entries = extractCodexChatMemory(threadId, messages);
   } catch {
     return savedFeed("unavailable");
   }
+  if (!threadId) return savedFeed("unconfigured");
+  const capture = captureLinkedChat(threadId);
+  if (capture.status !== "connected") return savedFeed(capture.status);
   try {
-    // Publish observations before reporting that they have been learned.
-    const current = mergeRetainedChatMemory(threadId, entries);
     const previous = readAllRetainedChatMemory(undefined, threadId);
-    return { result: [...current, ...previous], developmentChatStatus: "connected" };
+    return { result: [...capture.entries, ...previous], developmentChatStatus: "connected" };
   } catch {
     return savedFeed("storage-error");
   }

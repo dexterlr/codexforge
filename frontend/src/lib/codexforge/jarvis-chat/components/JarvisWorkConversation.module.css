@@ -79,8 +79,22 @@
 .userMessage h3, .reply h3 { margin: 0 0 4px; font-size: .83rem; color: var(--wa-mint); font-weight: 700; }
 .userMessage h3 { color: #c7d2ca; }
 .userMessage p, .reply p { margin: 0; line-height: 1.65; white-space: pre-wrap; }
+.emailSource { margin-top: 6px; font-size: .85rem; }
+.emailSource summary { width: fit-content; max-width: 100%; padding-block: 4px; color: var(--wa-mint); cursor: pointer; }
+.emailSource summary:focus-visible { outline: 2px solid var(--wa-mint); outline-offset: 2px; }
+.emailSource[open] p { margin-top: 4px; padding-inline-start: 11px; border-inline-start: 2px solid var(--wa-control-line); color: var(--wa-muted); }
 .reply { max-width: 78ch; }
-.reply h3 { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
+.replyItem { display: inline-block; width: 100%; vertical-align: top; padding-inline-start: calc(min(var(--item-indent), 20%) + var(--marker-width)); }
+.replyMarker { display: inline-block; width: var(--marker-width); margin-inline-start: calc(0px - var(--marker-width)); white-space: pre; color: var(--wa-muted); font-variant-numeric: tabular-nums; }
+.replyHeading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 6px; }
+.reply h3 { display: flex; align-items: center; gap: 7px; margin: 0; }
+.model { color: var(--wa-muted); font-size: .85rem; line-height: 1.45; margin: 0; }
+.model strong { color: var(--wa-ink); }
+.help .model, .turnUpdate .model { display: block; }
+.replyActions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 6px; color: var(--wa-muted); font-size: .8rem; }
+.replyActions button { min-height: 32px; padding: 3px 9px; border: 1px solid var(--wa-line); border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.replyActions button:hover { color: var(--wa-ink); background: var(--wa-surface-high); }
+.replyActions button:focus-visible { outline: 2px solid var(--wa-mint); outline-offset: 2px; }
 .monogram { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 7px; background: var(--wa-mint); color: var(--wa-on-mint); font: italic bold 1rem/1 Georgia, serif; }
 .turnUpdate { padding-left: 10px; border-left: 2px solid var(--wa-control-line); }
 

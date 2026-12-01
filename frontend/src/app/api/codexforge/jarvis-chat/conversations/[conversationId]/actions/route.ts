@@ -2,7 +2,7 @@ import {
   assertJarvisChatRequest,
   assertJarvisChatRevisionPrecondition,
   jarvisChatErrorResponse,
-  jarvisChatJsonResponse,
+  jarvisChatMutationResponse,
   readJarvisChatJsonBody,
 } from "@/lib/codexforge/jarvis-chat/jarvis-chat-http.server";
 import { getJarvisChatRuntimeService } from "@/lib/codexforge/jarvis-chat/jarvis-chat-runtime.server";
@@ -23,7 +23,7 @@ export async function POST(request: Request, context: Context) {
       body,
       request.headers.get("Idempotency-Key")
     );
-    return jarvisChatJsonResponse({ ok: true, result }, result.responseStatus);
+    return await jarvisChatMutationResponse(result);
   } catch (error) {
     return jarvisChatErrorResponse(error);
   }

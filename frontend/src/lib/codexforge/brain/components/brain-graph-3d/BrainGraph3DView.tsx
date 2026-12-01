@@ -15,6 +15,22 @@ function getCommand(kind: BrainGraph3DSceneCommand["kind"], sequence: number): B
   return { kind, sequence };
 }
 
+function canRenderWebGL2(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    const context = document.createElement("canvas").getContext("webgl2", {
+      antialias: true,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
+    if (!context) return false;
+    context.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const wrapStyle: CSSProperties = {
   position: "relative",
   minHeight: 620,
@@ -27,6 +43,12 @@ const wrapStyle: CSSProperties = {
 };
 
 export function BrainGraph3DView(props: BrainGraph3DViewProps) {
+  const [webGLAvailable] = useState(canRenderWebGL2);
+  if (!webGLAvailable) return <BrainGraph3DFallback onSwitchTo2D={props.onSwitchTo2D} />;
+  return <BrainGraph3DRenderer {...props} />;
+}
+
+function BrainGraph3DRenderer(props: BrainGraph3DViewProps) {
   const [signalDensity, setSignalDensity] = useState<BrainGraph3DSignalDensity>("lean");
   const [commandSequence, setCommandSequence] = useState(0);
   const [commandKind, setCommandKind] = useState<BrainGraph3DSceneCommand["kind"]>("fit-graph");

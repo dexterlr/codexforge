@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import styles from "./brain-command-center.module.css";
 import type {
   CodexForgeBrainCommandCenterPanel,
   CodexForgeBrainCommandMode,
@@ -132,13 +132,21 @@ export const BRAIN_COMMAND_CENTER_LEGACY_MODE_ALIASES = [
   },
 ] as const;
 
-const MODE_KEYBOARD_HINTS: Partial<Record<CodexForgeBrainCommandMode, string>> = {
-  graph: "G G",
-  "focus-mode": "G F",
-  "runtime-health": "G H",
-  "system-status": "G S",
-  drilldown: "G D",
-};
+const mainViews: { id: CodexForgeBrainCommandMode; label: string }[] = [
+  { id: "graph", label: "Graph" },
+  { id: "knowledge-clusters", label: "Memory clusters" },
+  { id: "runtime-health", label: "Runtime health" },
+  { id: "knowledge-topology", label: "Topology" },
+  { id: "semantic-heatmap", label: "Heatmap" },
+  { id: "replay", label: "Replay" },
+  { id: "lineage", label: "Lineage" },
+  { id: "recommendations", label: "Recommendations" },
+  { id: "focus-mode", label: "Focus" },
+  { id: "drilldown", label: "Drilldown" },
+];
+const extraViews = BRAIN_COMMAND_CENTER_MODES.filter(view =>
+  !mainViews.some(main => main.id === view.id) && !["live-snapshot", "memory", "system-status", "timeline"].includes(view.id)
+);
 
 type BrainModeTabsProps = {
   activeMode: CodexForgeBrainCommandMode;
@@ -146,149 +154,20 @@ type BrainModeTabsProps = {
 };
 
 export function BrainModeTabs({ activeMode, onModeChange }: BrainModeTabsProps) {
-  const activePanel = BRAIN_COMMAND_CENTER_MODES.find((mode) => mode.id === activeMode);
-
+  const selectedExtra = extraViews.find(view => view.id === activeMode);
   return (
-    <nav
-      aria-label="Brain command center modes"
-      data-codexforge-brain-mode-tabs
-      style={tabsStyle}
-    >
-      <div style={tabsHeaderStyle}>
-        <div style={{ minWidth: 0, maxWidth: "100%" }}>
-          <div style={eyebrowStyle}>Mode navigation</div>
-          <strong style={safeWrapStyle}>{activePanel?.label ?? activeMode}</strong>
-        </div>
-        <span style={hintStyle}>Ctrl+K / Cmd+K for full command search</span>
-      </div>
-
-      <div role="tablist" aria-label="Brain modes" style={tabRailStyle}>
-        {BRAIN_COMMAND_CENTER_MODES.map((mode) => {
-          const active = mode.id === activeMode;
-          const hint = MODE_KEYBOARD_HINTS[mode.id];
-
-          return (
-            <button
-              key={mode.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              aria-label={`Switch Brain mode to ${mode.label}`}
-              aria-current={active ? "page" : undefined}
-              onClick={() => onModeChange(mode.id)}
-              title={mode.description}
-              style={{
-                ...tabStyle,
-                borderColor: active
-                  ? "rgba(125,211,252,0.62)"
-                  : "rgba(255,255,255,0.10)",
-                background: active
-                  ? "linear-gradient(180deg, rgba(14,165,233,0.24), rgba(14,165,233,0.12))"
-                  : "rgba(255,255,255,0.045)",
-                color: active ? "#f0f9ff" : "rgba(226,232,240,0.78)",
-              }}
-              data-codexforge-brain-mode={mode.id}
-              data-codexforge-brain-mode-active={active ? "true" : "false"}
-              data-codexforge-brain-mode-tab
-              data-codexforge-brain-mode-tab-active={active ? "true" : undefined}
-            >
-              <span>{mode.label}</span>
-              {hint ? <kbd style={kbdStyle}>{hint}</kbd> : null}
-            </button>
-          );
-        })}
-      </div>
+    <nav className={styles.modes} data-codexforge-brain-mode-tabs aria-label="Brain views">
+      {mainViews.map(view => (
+        <button key={view.id} type="button" aria-pressed={activeMode === view.id}
+          data-codexforge-brain-mode={view.id} onClick={() => onModeChange(view.id)}>
+          {view.label}
+        </button>
+      ))}
+      <select aria-label="Additional Brain views" value={selectedExtra?.id ?? ""}
+        data-active={Boolean(selectedExtra)} onChange={event => onModeChange(event.target.value as CodexForgeBrainCommandMode)}>
+        <option value="" disabled>More views</option>
+        {extraViews.map(view => <option key={view.id} value={view.id}>{view.label}</option>)}
+      </select>
     </nav>
   );
 }
-
-const tabsStyle: CSSProperties = {
-  display: "grid",
-  gap: 10,
-  padding: 12,
-  borderRadius: 16,
-  border: "1px solid rgba(125,211,252,0.2)",
-  background:
-    "linear-gradient(180deg, rgba(2,6,23,0.58), rgba(15,23,42,0.42))",
-  minWidth: 0,
-  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.04)",
-};
-
-const tabsHeaderStyle: CSSProperties = {
-  display: "flex",
-  justifyContent: "space-between",
-  gap: 10,
-  alignItems: "center",
-  flexWrap: "wrap",
-  color: "rgba(226,232,240,0.86)",
-  fontSize: 12,
-  minWidth: 0,
-};
-
-const tabRailStyle: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  gap: 8,
-  overflowX: "auto",
-  paddingBottom: 2,
-  minWidth: 0,
-};
-
-const tabStyle: CSSProperties = {
-  appearance: "none",
-  border: "1px solid rgba(255,255,255,0.10)",
-  borderRadius: 12,
-  padding: "8px 10px",
-  minHeight: 40,
-  whiteSpace: "normal",
-  fontSize: 12,
-  fontWeight: 850,
-  letterSpacing: 0,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 7,
-  minWidth: 0,
-  maxWidth: "100%",
-  overflowWrap: "anywhere",
-  wordBreak: "break-word",
-};
-
-const hintStyle: CSSProperties = {
-  borderRadius: 999,
-  padding: "3px 8px",
-  border: "1px solid rgba(125,211,252,0.18)",
-  background: "rgba(14,165,233,0.08)",
-  color: "rgba(186,230,253,0.9)",
-  fontSize: 10,
-  fontWeight: 900,
-  maxWidth: "100%",
-  overflowWrap: "anywhere",
-  wordBreak: "break-word",
-};
-
-const kbdStyle: CSSProperties = {
-  borderRadius: 6,
-  padding: "2px 5px",
-  border: "1px solid rgba(125,211,252,0.22)",
-  background: "rgba(2,6,23,0.54)",
-  color: "rgba(224,242,254,0.92)",
-  fontFamily: "var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace",
-  fontSize: 10,
-  fontWeight: 900,
-};
-
-const eyebrowStyle: CSSProperties = {
-  fontSize: 10,
-  fontWeight: 900,
-  letterSpacing: 0,
-  textTransform: "uppercase",
-  color: "rgba(186,230,253,0.86)",
-};
-
-const safeWrapStyle: CSSProperties = {
-  minWidth: 0,
-  maxWidth: "100%",
-  overflowWrap: "anywhere",
-  wordBreak: "break-word",
-};

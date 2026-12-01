@@ -1,10 +1,6 @@
-"use client";
-
-import { CodexForgeAppShell } from "@/lib/codexforge/navigation-shell";
-import {
-  ProductHomePanel,
-  type NormalProductWorkspaceContext,
-} from "@/lib/codexforge/normal-product";
+import { CodexForgeAppShell } from "@/lib/codexforge/navigation-shell/components/CodexForgeAppShell";
+import { ProductHomePanel } from "@/lib/codexforge/normal-product/components/ProductHomePanel";
+import type { NormalProductWorkspaceContext } from "@/lib/codexforge/normal-product/components/NormalProductFrame";
 
 // 3914-3945 - Jarvis Unified Product IA and God-Tier UX Polish
 // 4458-4489 - Athena Unified Chat Control Plane Foundation
@@ -14,7 +10,7 @@ import {
 // home product order upgraded
 // normal user path is primary
 // developer diagnostics are secondary
-export default function OperatorHomePageClient({
+export default function OperatorHomeContent({
   workspace,
 }: {
   workspace: NormalProductWorkspaceContext;

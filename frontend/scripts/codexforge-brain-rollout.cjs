@@ -8,11 +8,11 @@ const maxLine = 256 * 1024;
 
 // Rollouts interleave visible events with potentially very large tool outputs.
 // Keep at most one bounded line, even when an unrelated event is many megabytes.
-function* records(fd) {
+function* records(fd, offset = 0) {
   const chunk = Buffer.allocUnsafe(64 * 1024);
   const line = Buffer.allocUnsafe(maxLine);
   let length = 0;
-  let position = 0;
+  let position = offset;
   let count;
   while ((count = fs.readSync(fd, chunk, 0, chunk.length, position))) {
     position += count;
@@ -66,14 +66,80 @@ function headerMatches(header, sessionId, workspace, { comparablePath }) {
     typeof header.payload.cwd === "string" && comparablePath(header.payload.cwd) === comparablePath(workspace);
 }
 
-function rolloutMatches(fd, sessionId, workspace, history) {
-  return headerMatches(records(fd).next().value, sessionId, workspace, history);
+function rolloutMatches(fd, sessionId, workspace, history, qualifies = () => true) {
+  const header = records(fd).next().value;
+  return headerMatches(header, sessionId, workspace, history) && qualifies(header);
+}
+
+// Desktop supplies a chat created from another chat with this tool result on its opening turn.
+// Only use that opening request. Ordinary tool outputs and later turns are not recall prompts.
+function openingDelegation(fd, sessionId, workspace, history) {
+  const stream = records(fd);
+  const header = stream.next();
+  if (header.done) return undefined;
+  if (!headerMatches(header.value, sessionId, workspace, history)) return null;
+  let turnId;
+  let opening;
+  for (const record of stream) {
+    const item = record?.payload;
+    if (record?.type === "event_msg" && item.type === "task_started") {
+      if (turnId || !uuid.test(item.turn_id)) return null;
+      turnId = item.turn_id;
+    }
+    if (record?.type === "event_msg" && ["task_complete", "turn_aborted", "task_aborted", "thread_rolled_back"].includes(item.type)) return null;
+    if (record?.type === "event_msg" && item.type === "item_completed" && item.item?.type === "AgentMessage" &&
+        item.item.phase === "final_answer") return null;
+    if (record?.type === "response_item" && item.type === "message" && item.role === "assistant" &&
+        item.phase === "final_answer") return null;
+    if (opening) continue;
+    if (record?.type !== "response_item" || item.type !== "function_call_output") continue;
+    if (!turnId || item.namespace !== "codex_app" || item.name !== "create_thread" ||
+        item.internal_chat_message_metadata_passthrough?.turn_id !== turnId || typeof item.output !== "string") return null;
+    const task = history.delegatedTask(item.output, sessionId);
+    if (!task) return null;
+    opening = { ...task, turn_id: turnId };
+  }
+  // An incomplete opening can still arrive. Reading through the current tail prevents
+  // a later lookup from claiming a delivery for a turn that has already ended.
+  return opening;
+}
+
+// The projected user item and rollout can arrive at different times. Track each
+// new turn independently so an earlier prompt cannot stand in for the current one.
+function submittedTurn(fd, sessionId, workspace, history) {
+  const stream = records(fd);
+  const header = stream.next();
+  if (header.done) return undefined;
+  if (!headerMatches(header.value, sessionId, workspace, history)) return null;
+  let turn;
+  for (const record of stream) {
+    const event = record?.payload;
+    if (record?.type === "response_item" && event.type === "message" && event.role === "assistant" && event.phase === "final_answer") turn = null;
+    if (record?.type !== "event_msg") continue;
+    if (event.type === "task_started") {
+      turn = uuid.test(event.turn_id) ? { turn_id: event.turn_id, prompt: undefined } : null;
+    } else if (["thread_rolled_back", "task_complete", "turn_aborted", "task_aborted"].includes(event.type)) {
+      turn = null;
+    } else if (turn && event.type === "item_completed" && event.turn_id === turn.turn_id && event.thread_id === sessionId) {
+      if (event.item?.type === "AgentMessage" && event.item.phase === "final_answer") turn = null;
+      if (event.item?.type === "UserMessage") {
+        const prompt = history.submittedUserText(event.item.content);
+        if (!itemId.test(event.item.id ?? "") || !prompt) turn = null;
+        else turn.prompt = prompt;
+      }
+    }
+  }
+  return turn;
 }
 
 // Re-read from offset zero so a descriptor retained before deletion includes late appends.
 function readRollout(fd, sessionId, workspace, history) {
   const stream = records(fd);
-  if (!headerMatches(stream.next().value, sessionId, workspace, history)) return null;
+  const header = stream.next().value;
+  if (!headerMatches(header, sessionId, workspace, history)) return null;
+  const delegated = history.isDelegatedDesktopChat(header.payload);
+  let firstTurn;
+  let firstItemSeen = false;
   const turns = new Map();
   for (const record of stream) {
     if (record?.type !== "event_msg") continue;
@@ -83,29 +149,54 @@ function readRollout(fd, sessionId, workspace, history) {
       continue;
     }
     if (!event || typeof event.turn_id !== "string" || !uuid.test(event.turn_id)) continue;
-    if (event.type === "task_started" && !turns.has(event.turn_id)) turns.set(event.turn_id, { messages: [], final: null });
+    if (event.type === "task_started" && !turns.has(event.turn_id)) {
+      firstTurn ??= event.turn_id;
+      turns.set(event.turn_id, { messages: [], final: null, checks: [], counted: [] });
+    }
     const turn = turns.get(event.turn_id);
     if (!turn) continue;
     if (event.type === "task_complete" && turn.final && event.last_agent_message === turn.final.text) {
       turn.messages.push(turn.final);
       turn.final = null;
     }
-    if (event.type !== "item_completed" || event.thread_id !== sessionId ||
-        !Number.isSafeInteger(event.started_at_ms)) continue;
+    if (event.type !== "item_completed" || event.thread_id !== sessionId) continue;
+    const isOpening = !firstItemSeen && event.turn_id === firstTurn;
+    firstItemSeen = true;
+    if (!Number.isSafeInteger(event.started_at_ms)) continue;
     const item = event.item;
+    const date = new Date(event.started_at_ms);
+    if (!Number.isFinite(date.getTime()) || typeof item?.id !== "string" || !itemId.test(item.id)) continue;
+    if (item.type === "CommandExecution") {
+      const counted = history.workspaceCountedRun?.(workspace, record);
+      if (counted) turn.counted.push(counted);
+      const check = history.workspaceCheck(workspace, item.cwd, item.id, item.command, item.status, item.exit_code);
+      if (check) turn.checks.push(check);
+      continue;
+    }
+    if (isOpening && delegated && item.type === "FunctionCallOutput" && item.namespace === "codex_app" && item.name === "create_thread") {
+      const text = history.delegatedTaskInput(item.output, sessionId);
+      if (text) turn.messages.push({ id: item.id, turnId: event.turn_id, role: "user", origin: "delegated-task", at: date.toISOString(), text });
+      continue;
+    }
     const user = item?.type === "UserMessage";
     if ((!user && !(item?.type === "AgentMessage" && item.phase === "final_answer")) ||
-        typeof item.id !== "string" || !itemId.test(item.id) || !Array.isArray(item.content)) continue;
+        !Array.isArray(item.content)) continue;
     const text = item.content.filter(block => block?.type === (user ? "text" : "Text") && typeof block.text === "string")
       .map(block => block.text).join("\n");
-    const date = new Date(event.started_at_ms);
-    if (!history.isVisibleCodexMessageText(text, user) || !Number.isFinite(date.getTime())) continue;
-    const message = { id: item.id, turnId: event.turn_id, role: user ? "user" : "assistant", at: date.toISOString(), text };
+    if (!history.isVisibleCodexMessageText(text, user)) continue;
+    const message = { id: item.id, turnId: event.turn_id, role: user ? "user" : "assistant", at: date.toISOString(), text,
+      ...(!user && turn.checks.length ? { checkRuns: [...turn.checks] } : {}),
+      ...(!user && turn.counted.length ? { countedRuns: [...turn.counted] } : {}) };
     if (user) turn.messages.push(message);
     else turn.final = message;
   }
-  return [...turns.values()].flatMap(turn => turn.messages);
+  const messages = [...turns.values()].flatMap(turn => turn.messages);
+  const counted = new Map();
+  for (const [id, turn] of turns) {
+    if (turn.counted.length) counted.set(id, turn.counted);
+  }
+  return counted.size ? history.withUnreportedCommands(messages, counted) : messages;
 }
 
-module.exports = { openRollout, readRollout, rolloutMatches };
+module.exports = { openRollout, openingDelegation, readRollout, rolloutMatches, records, submittedTurn };
 

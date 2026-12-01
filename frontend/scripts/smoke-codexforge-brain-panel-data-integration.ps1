@@ -83,15 +83,15 @@ Assert-FileExists $commandCenterPath
 Assert-FileExists $pageClientPath
 Assert-FileExists $allSmokePath
 
-$panelSource = ($panelFiles | ForEach-Object { Get-Content -Raw (Join-Path $panelDir $_) }) -join "`n"
-$panelIndexSource = Get-Content -Raw (Join-Path $panelDir "index.ts")
-$runtimeIndexSource = Get-Content -Raw $runtimeIndexPath
-$snapshotSource = Get-Content -Raw $snapshotIndexPath
-$commandTypesSource = Get-Content -Raw $commandTypesPath
-$commandCenterSource = Get-Content -Raw $commandCenterPath
-$pageSource = Get-Content -Raw $pageClientPath
-$allSmokeSource = Get-Content -Raw $allSmokePath
-$graphViewSource = Get-Content -Raw $graphViewPath
+$panelSource = ($panelFiles | ForEach-Object { Get-Content -Raw -Encoding UTF8 (Join-Path $panelDir $_) }) -join "`n"
+$panelIndexSource = Get-Content -Raw -Encoding UTF8 (Join-Path $panelDir "index.ts")
+$runtimeIndexSource = Get-Content -Raw -Encoding UTF8 $runtimeIndexPath
+$snapshotSource = Get-Content -Raw -Encoding UTF8 $snapshotIndexPath
+$commandTypesSource = Get-Content -Raw -Encoding UTF8 $commandTypesPath
+$commandCenterSource = Get-Content -Raw -Encoding UTF8 $commandCenterPath
+$pageSource = Get-Content -Raw -Encoding UTF8 $pageClientPath
+$allSmokeSource = Get-Content -Raw -Encoding UTF8 $allSmokePath
+$graphViewSource = Get-Content -Raw -Encoding UTF8 $graphViewPath
 
 $requiredExports = @(
   "buildBrainPanelDataAdapters",
@@ -140,46 +140,30 @@ foreach ($typeName in $requiredTypes) {
   Assert-Contains ($panelIndexSource + $runtimeIndexSource + $snapshotSource) $typeName "exported type $typeName"
 }
 
-Assert-Contains $commandTypesSource "panelData?" "command center types panel data prop"
-Assert-Contains $commandTypesSource "panelReadiness?" "command center types readiness prop"
-Assert-Contains $commandTypesSource "panelIntegrationSummary?" "command center types summary prop"
-Assert-Contains $commandTypesSource "runtimeSnapshot?" "command center types runtime snapshot prop"
-
-Assert-Contains $pageSource "buildCodexForgeBrainRuntimeSnapshot" "page builds runtime snapshot"
-Assert-Contains $pageSource "buildBrainPanelDataAdapters" "page builds panel adapters"
-Assert-Contains $pageSource "buildBrainPanelIntegrationReadinessMap" "page builds panel readiness"
-Assert-Contains $pageSource "runtimeSnapshot={runtimeSnapshot}" "page passes runtime snapshot"
-Assert-Contains $pageSource "panelData={panelData}" "page passes panel data"
-Assert-Contains $pageSource "panelReadiness={panelReadiness}" "page passes panel readiness"
-
-$markers = @(
-  "data-codexforge-brain-panel-data-integration",
-  "data-codexforge-brain-panel-readiness-summary",
-  "data-codexforge-brain-panel-source-live",
-  "data-codexforge-brain-panel-source-fixture",
-  "data-codexforge-brain-panel-source-mixed"
+foreach ($prop in @('graph: CodexForgeBrainGraph', 'source: "project-memory" | "reviewed-graph"', 'memoryStatus:', 'feedStatus:')) {
+  Assert-Contains $commandTypesSource $prop "command center accepts $prop"
+}
+foreach ($binding in @(
+    'projectMemoryGraph(memory.entries)', 'readBrainGraph()', 'usingMemory ? evidence : reviewed.graph',
+    '<BrainCommandCenter source={source} graph={graph}', 'memoryStatus={memory.developmentChatStatus} feedStatus={memory.status}'
+)) {
+  Assert-Contains $pageSource $binding "route connects published source: $binding"
+}
+Assert-Contains $commandCenterSource 'data-codexforge-brain-panel-data-integration' 'command center integration'
+Assert-Contains $commandCenterSource 'graph.nodes.length === 0' 'empty graphs have a distinct state'
+$rendered = @(
+  'BrainGraphView', 'BrainMemoryClustersPanel', 'BrainRecommendationsPanel', 'BrainSemanticHeatmapPanel',
+  'BrainKnowledgeTopologyPanel', 'BrainRuntimeHealthPanel', 'BrainFocusModePanel', 'BrainDrilldownPanel',
+  'BrainReplayPanel', 'BrainLineagePanel'
 )
-
-foreach ($marker in $markers) {
-  Assert-Contains $commandCenterSource $marker "command center marker $marker"
+foreach ($panel in $rendered) {
+  if ($commandCenterSource -notmatch ('<' + $panel + '\s+[^>]*?graph=\{graph\}')) {
+    throw "[FAIL] $panel must consume the selected graph"
+  }
+  Write-Host "[PASS] $panel receives the selected graph"
 }
-
-$highValuePanels = @{
-  "src\lib\codexforge\brain\components\brain-memory-clusters-panel.tsx" = "data-codexforge-brain-memory-clusters"
-  "src\lib\codexforge\brain\components\brain-risk-panel.tsx" = "data-codexforge-brain-risk"
-  "src\lib\codexforge\brain\components\brain-recommendations-panel.tsx" = "data-codexforge-brain-recommendations-panel"
-  "src\lib\codexforge\brain\components\brain-semantic-heatmap-panel.tsx" = "data-codexforge-brain-semantic-heatmap-panel"
-  "src\lib\codexforge\brain\components\brain-runtime-health-panel.tsx" = "data-codexforge-brain-runtime-health-panel"
-  "src\lib\codexforge\brain\components\brain-focus-mode-panel.tsx" = "data-codexforge-brain-focus-mode-panel"
-  "src\lib\codexforge\brain\components\brain-live-snapshot-panel.tsx" = "data-codexforge-brain-live-snapshot-panel"
-}
-
-foreach ($entry in $highValuePanels.GetEnumerator()) {
-  Assert-FileExists $entry.Key
-  $source = Get-Content -Raw $entry.Key
-  Assert-Contains $source "panelData" "$($entry.Key) panelData reference"
-  Assert-Contains $source $entry.Value "$($entry.Key) existing marker preserved"
-}
+Assert-Contains $commandCenterSource 'node.meta.status === "error" || node.meta.status === "blocked"' 'risk uses observed status'
+Assert-Contains $commandCenterSource '"live-snapshot": "runtime-health"' 'snapshot command opens observed health'
 
 Assert-Contains $panelSource "CODEXFORGE_BRAIN_PANEL_INTEGRATION_FIXTURE_TS" "fixed timestamp constant"
 Assert-NotContains $panelSource "Date.now" "Date.now absent from panel integration"
@@ -191,7 +175,7 @@ foreach ($sourceLabel in @('"live"', '"fixture"', '"mixed"', '"unavailable"')) {
   Assert-Contains $panelSource $sourceLabel "adapter supports source $sourceLabel"
 }
 
-Assert-Contains $pageSource "buildBrainPanelIntegrationFixtureAdapters" "page uses fixture fallback adapters"
+Assert-NotContains ($pageSource + $commandCenterSource) "buildBrainPanelIntegrationFixtureAdapters" "page and command center exclude fixture fallback adapters"
 Assert-NotContains $pageSource "localStorage.setItem" "page-client panel integration localStorage writes absent"
 Assert-NotContains $pageSource "sessionStorage.setItem" "page-client panel integration sessionStorage writes absent"
 

@@ -61,7 +61,7 @@ Assert-Contains $types 'modelKey: "ollama-local::gpt-oss:20b"' "Chat runtime con
 Assert-Contains $types 'maximumOutputTokens: 4096' "Chat runtime contract fixes the 4096-token ceiling"
 Assert-Contains $types 'dataBoundary: "local-machine"' "Chat runtime contract fixes the local data boundary"
 Assert-Contains $types 'approvalMode: "manual-approval-then-separate-execution"' "Chat runtime contract makes approval and execution separate"
-Assert-Contains $policy 'JARVIS_CHAT_MAX_TURNS = 8' "Chat conversation turn count is bounded"
+Assert-Contains $policy 'JARVIS_CHAT_MAX_TURNS = 32' "Chat supports 32 turns per conversation"
 Assert-Contains $adapter 'createPrivateAlphaStore' "Chat adapter reuses the established Private Alpha lifecycle"
 Assert-Contains $adapter 'createPrivateAlphaStoreForTesting' "Chat fixtures are limited to the explicit deterministic adapter boundary"
 Assert-Contains $persistence 'verifyCompleteRevisionChain' "Chat reads validate the complete immutable revision chain"
@@ -278,7 +278,7 @@ function fixtureIdentity() {
 function assertGroundedTurn(turn, expectedMessages) {
   const frame = JSON.parse(turn.envelope.providerVisibleRequest);
   const instruction = frame.messages[0].content;
-  assert(turn.envelope.envelopeVersion === "codexforge.jarvis-chat.envelope.v5" &&
+  assert(turn.envelope.envelopeVersion === "codexforge.jarvis-chat.envelope.v6" &&
     frame.envelopeVersion === turn.envelope.envelopeVersion && frame.temperature === 0 &&
     frame.messages[0].role === "system", "new turn binds a system message and deterministic temperature");
   assert(/deadline/i.test(instruction) && /user/i.test(instruction) && /confirm|suppl|provid/i.test(instruction),
@@ -1516,6 +1516,29 @@ async function main() {
         const olderReplay = await responseLossClient.createJarvisChatConversation(olderInput);
         const olderKeys = signatureKeys.get(olderInput.message);
         assert(olderReplay.replayed && olderKeys.length === 2 && olderKeys[0] === olderKeys[1], "older same-action retained request remains independently replayable with its original key");
+
+        const briefingInput = { message: "The quoted CSV label check passed." };
+        const briefingKeys = [];
+        let savedConversation;
+        let publicationAvailable = false;
+        global.fetch = async (target, init) => {
+          const actual = await postClientCreateThroughRoute(target, init);
+          briefingKeys.push(actual.key);
+          const payload = await actual.response.clone().json();
+          savedConversation = payload.result.conversation;
+          return publicationAvailable ? actual.response : Response.json({
+            ok: false, error: { code: "briefing_pending", message: "The turn was saved. Publication is pending." },
+          }, { status: 503 });
+        };
+        await expectFailure(() => responseLossClient.createJarvisChatConversation(briefingInput), "briefing_pending", "publication retries once before reporting that the committed turn is pending", 503);
+        assert(briefingKeys.length === 2, "automatic publication retry is bounded");
+        await expectFailure(() => responseLossClient.reconcileJarvisChatRetainedMutations(savedConversation), "briefing_pending", "turn evidence alone cannot retire a pending publication", 503);
+        publicationAvailable = true;
+        const published = await responseLossClient.reconcileJarvisChatRetainedMutations(savedConversation);
+        assert(published.retiredSignatures[0] === responseLossClient.buildJarvisChatMutationSignature(null, briefingInput) &&
+          briefingKeys.length === 4 && new Set(briefingKeys).size === 1, "refresh publishes with the original request key before retiring the signature");
+        assert((await responseLossClient.reconcileJarvisChatRetainedMutations(savedConversation)).retiredCount === 0 && briefingKeys.length === 4,
+          "successful publication is retired exactly once");
       } finally {
         global.fetch = routeBoundaryFetch;
       }
@@ -1620,10 +1643,91 @@ async function main() {
       delete process.env.CODEXFORGE_JARVIS_CHAT_DETERMINISTIC_TEST_SUFFIX;
     }
 
+    // Use the deterministic terminal binding fixture for filler turns. The
+    // ninth turn takes the normal binding path from a reloaded eight-turn chat.
+    const capacityService = serviceModule.createJarvisChatService({ persistence, lifecycle: deletionRecoveryLifecycle });
+    const capacity = policyModule.JARVIS_CHAT_MAX_TURNS;
+    let history = (await capacityService.createConversation(
+      { message: "First message in the capacity fixture." }, "jarvis-chat-capacity-create"
+    )).conversation;
+    const historyId = history.conversationId;
+    let ninthSummary;
+    for (let ordinal = 2; ordinal <= capacity; ordinal += 1) {
+      if (ordinal === 9) history = await persistence.getConversation(historyId);
+      const before = history;
+      const writer = ordinal === 9 ? service : capacityService;
+      history = (await writer.actOnConversation(historyId, {
+        action: "append-turn",
+        expectedRevision: before.revision,
+        contextMode: ordinal === 9 ? "conversation" : "none",
+        message: "Capacity fixture turn " + ordinal,
+      }, "jarvis-chat-capacity-append-" + ordinal)).conversation;
+      if (ordinal === 9) {
+        assert(before.turns.length === 8 && history.conversationId === historyId &&
+          history.turns.length === 9 && history.state === "awaiting_approval" &&
+          JSON.stringify(history.turns.slice(0, 8)) === JSON.stringify(before.turns) &&
+          history.turns[8].envelope.contextMessages.some((entry) => entry.messageId === before.turns[7].userMessage.messageId),
+          "an existing eight-turn chat binds a ninth request with its exact earlier history and context");
+        ninthSummary = (await service.listConversations()).find((entry) => entry.conversationId === historyId);
+        history = (await service.actOnConversation(historyId, {
+          action: "cancel-turn", expectedRevision: history.revision, reason: "Capacity fixture completed the binding check.",
+        }, "jarvis-chat-capacity-cancel-nine")).conversation;
+      }
+    }
+    const fullHistory = await persistence.getConversation(historyId);
+    assert(fullHistory.turns.length === capacity, "the full extended transcript reloads from its original conversation");
+    await expectFailure(() => capacityService.actOnConversation(historyId, {
+      action: "append-turn", expectedRevision: fullHistory.revision, contextMode: "none", message: "One past capacity",
+    }, "jarvis-chat-capacity-overflow"), "turn_not_appendable", "one past the new turn limit is rejected", 409);
+    assert((await persistence.getConversation(historyId)).recordDigest === fullHistory.recordDigest,
+      "rejecting an excess turn preserves the saved transcript");
+    const fullSummary = (await service.listConversations()).find((entry) => entry.conversationId === historyId);
+    assert(fullSummary?.turnCount === capacity, "conversation history lists the full extended transcript");
+
+    // An escaped reply can occupy twice its raw size on disk. Seven individually
+    // valid maximum replies fit in a head, but leave too little room for another.
+    const bulkyText = "\\".repeat(policyModule.JARVIS_CHAT_MAX_ASSISTANT_MESSAGE_BYTES);
+    const largeReplyDigest = crypto.createHash("sha256").update(bulkyText).digest("hex");
+    const sample = executed.conversation.turns[0];
+    const bulkyTurns = [];
+    for (let i = 0; i < 7; i += 1) {
+      const id = (existing) => i === 0 ? existing : crypto.randomBytes(12).toString("hex");
+      const envelope = envelopeModule.buildJarvisChatProviderEnvelope({
+        priorTurns: bulkyTurns, currentUserMessage: sample.userMessage.text, contextMode: "none",
+      });
+      bulkyTurns.push({
+        ...sample, ordinal: i + 1, turnId: id(sample.turnId), envelope,
+        userMessage: { ...sample.userMessage, messageId: id(sample.userMessage.messageId) },
+        assistantMessage: { ...sample.assistantMessage, messageId: id(sample.assistantMessage.messageId), text: bulkyText, textDigest: largeReplyDigest },
+        runBinding: { ...sample.runBinding, sourceRunId: id(sample.runBinding.sourceRunId), requestEnvelopeDigest: envelope.requestDigest },
+      });
+    }
+    const bulkyHead = persistenceModule.assertJarvisChatConversation(persistenceModule.sealJarvisChatConversation({
+      ...executed.conversation, turns: bulkyTurns, currentTurnId: bulkyTurns.at(-1).turnId,
+    }));
+    assert(Buffer.byteLength(JSON.stringify(bulkyHead)) < policyModule.JARVIS_CHAT_MAX_RECORD_BYTES, "the byte-capacity fixture starts with a valid storable transcript");
+    let capacitySideEffects = 0;
+    const forbiddenWrite = () => { capacitySideEffects += 1; throw new Error("Unexpected capacity fixture write"); };
+    const oversized = serviceModule.createJarvisChatService({
+      persistence: { ...persistence, getConversation: async () => bulkyHead, commitConversation: forbiddenWrite },
+      lifecycle: { ...lifecycle, bindRun: forbiddenWrite },
+    });
+    await expectFailure(() => oversized.actOnConversation(bulkyHead.conversationId, {
+      action: "append-turn", expectedRevision: bulkyHead.revision, contextMode: "none", message: "Please continue.",
+    }, "jarvis-chat-capacity-bytes-overflow"), "chat_record_too_large", "append reserves room for a size-bounded reply", 413);
+    assert(capacitySideEffects === 0, "an oversized continuation never writes a binding intent or creates a run");
+
     const clientModule = require(path.join(repoRoot, "src/lib/codexforge/jarvis-chat/jarvis-chat-api-client.ts"));
     const trappedFetch = global.fetch;
     let clientFetchCalls = 0;
     try {
+      for (const summary of [ninthSummary, fullSummary]) {
+        global.fetch = async () => Response.json({ ok: true, result: [summary] });
+        assert((await clientModule.listJarvisChatConversations())[0].turnCount === summary.turnCount,
+          "the browser can decode a " + summary.turnCount + "-turn history");
+      }
+      global.fetch = async () => Response.json({ ok: true, result: [{ ...fullSummary, turnCount: capacity + 1 }] });
+      await expectFailure(() => clientModule.listJarvisChatConversations(), "malformed_server_response", "the browser rejects an impossible turn count", 502);
       global.fetch = async (_target, _init) => {
         clientFetchCalls += 1;
         return new Response(JSON.stringify({ ok: true, result: created }), { status: 201, headers: { "Content-Type": "application/json" } });

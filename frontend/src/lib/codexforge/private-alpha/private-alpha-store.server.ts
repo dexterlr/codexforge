@@ -52,6 +52,7 @@ import {
   PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_IDEMPOTENCY_PROTOCOL_VERSION,
   PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+  PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_RECORD_VERSION,
   PRIVATE_ALPHA_RUN_OWNERSHIP_PROTOCOL_VERSION,
   type PrivateAlphaApprovalInput,
@@ -76,7 +77,8 @@ import {
   type PrivateAlphaExecutionStatus,
   type PrivateAlphaGroq120bExecutionRecord,
   type PrivateAlphaGroq20bExecutionRecord,
-  type PrivateAlphaLocalExecutionRecord,
+  type PrivateAlphaLocal20bExecutionRecord,
+  type PrivateAlphaLocal120bExecutionRecord,
   type PrivateAlphaProviderErrorCode,
   type PrivateAlphaPersistedExecutionErrorCode,
   type PrivateAlphaRuntimeModelKey,
@@ -102,6 +104,7 @@ import {
   PRIVATE_ALPHA_MAX_SAFE_ERROR_MESSAGE_LENGTH,
   PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
   PRIVATE_ALPHA_PRODUCTION_MODEL,
+  PRIVATE_ALPHA_OLLAMA_120B_MODEL,
   PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
   PRIVATE_ALPHA_PRODUCTION_PROVIDER_LABEL,
   PRIVATE_ALPHA_RUN_ID_LENGTH,
@@ -129,6 +132,11 @@ import {
   validatePrivateAlphaListLimit,
   validatePrivateAlphaRunId,
 } from "./private-alpha-validation";
+import {
+  resolvePrivateAlphaLocalModelSelection,
+  type PrivateAlphaLocalRuntimeModel,
+  type PrivateAlphaLocalRuntimeModelKey,
+} from "./private-alpha-local-models";
 
 type PrivateAlphaErrorStatus = 400 | 404 | 409 | 422 | 500 | 503 | 504;
 
@@ -263,7 +271,11 @@ type PrivateAlphaGroqPersistedExecutionErrorCode =
 
 type PrivateAlphaExecutionTargetCommon = Readonly<{
   provider: "ollama-local" | "groq-cloud";
-  model: "gpt-oss:20b" | "openai/gpt-oss-20b" | "openai/gpt-oss-120b";
+  model:
+    | "gpt-oss:20b"
+    | "gpt-oss:120b"
+    | "openai/gpt-oss-20b"
+    | "openai/gpt-oss-120b";
   dataBoundary: "local-machine" | "cloud-provider";
 }>;
 
@@ -271,7 +283,8 @@ type PrivateAlphaLocalExecutionTarget = PrivateAlphaExecutionTargetCommon &
   Readonly<{
     kind: "local";
     provider: "ollama-local";
-    model: "gpt-oss:20b";
+    model: PrivateAlphaLocalRuntimeModel;
+    modelKey: PrivateAlphaLocalRuntimeModelKey;
     dataBoundary: "local-machine";
   }>;
 
@@ -893,20 +906,34 @@ function validateOwnedOwnershipInput(
     : validateChatOwnershipInput(value);
 }
 
+function isExactBoundLocalModelPair(
+  modelKey: unknown,
+  model: unknown
+): modelKey is PrivateAlphaLocalRuntimeModelKey {
+  return (
+    (modelKey === PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY &&
+      model === PRIVATE_ALPHA_PRODUCTION_MODEL) ||
+    (modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY &&
+      model === PRIVATE_ALPHA_OLLAMA_120B_MODEL)
+  );
+}
+
 function assertExactChatRunEnvelope(run: PrivateAlphaRunRecord): void {
   const request = run.request;
   const scope = run.approvalScope;
   if (
     request.capability !== "text" ||
     request.providerPreference !== "ollama-local" ||
-    request.modelPreferenceLabel !== "gpt-oss:20b" ||
     request.maximumOutputTokens !== 4096 ||
     request.retentionMode !== "local-private-alpha" ||
     request.executionMode !== "manual-approved-local-provider" ||
     !("bindingVersion" in request) ||
     request.bindingVersion !== PRIVATE_ALPHA_APPROVAL_BINDING_VERSION ||
     !("modelKey" in request) ||
-    request.modelKey !== PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY ||
+    !isExactBoundLocalModelPair(
+      request.modelKey,
+      request.modelPreferenceLabel
+    ) ||
     !("dataBoundary" in request) ||
     request.dataBoundary !== "local-machine" ||
     !("cloudDataTransferRequirement" in request) ||
@@ -914,14 +941,14 @@ function assertExactChatRunEnvelope(run: PrivateAlphaRunRecord): void {
     scope.runId !== run.runId ||
     scope.capability !== "text" ||
     scope.providerPreference !== "ollama-local" ||
-    scope.modelPreferenceLabel !== "gpt-oss:20b" ||
     scope.maximumOutputTokens !== 4096 ||
     scope.retentionMode !== "local-private-alpha" ||
     scope.executionMode !== "manual-approved-local-provider" ||
     !("bindingVersion" in scope) ||
     scope.bindingVersion !== PRIVATE_ALPHA_APPROVAL_BINDING_VERSION ||
     !("modelKey" in scope) ||
-    scope.modelKey !== PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY ||
+    !isExactBoundLocalModelPair(scope.modelKey, scope.modelPreferenceLabel) ||
+    scope.modelKey !== request.modelKey ||
     !("dataBoundary" in scope) ||
     scope.dataBoundary !== "local-machine" ||
     !("cloudDataTransferRequirement" in scope) ||
@@ -1222,6 +1249,7 @@ function readStoredApprovalBinding(
 
   if (
     record.modelKey !== PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY &&
+    record.modelKey !== PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY &&
     record.modelKey !== PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY &&
     record.modelKey !== PRIVATE_ALPHA_GROQ_120B_RUNTIME_MODEL_KEY
   ) {
@@ -1259,11 +1287,16 @@ function expectedCloudDataTransferAcknowledgement(
     : "not-required";
 }
 
-function buildLocalExecutionTarget(): PrivateAlphaLocalExecutionTarget {
+function buildLocalExecutionTarget(
+  modelKey: PrivateAlphaLocalRuntimeModelKey =
+    PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY
+): PrivateAlphaLocalExecutionTarget {
+  const selection = resolvePrivateAlphaLocalModelSelection(modelKey);
   return {
     kind: "local",
     provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
-    model: PRIVATE_ALPHA_PRODUCTION_MODEL,
+    model: selection.runtimeModel,
+    modelKey: selection.modelKey,
     dataBoundary: "local-machine",
   };
 }
@@ -1303,8 +1336,6 @@ function resolveExecutionTargetFromRequestAndApprovalScope(
     if (
       request.providerPreference !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
       approvalScope.providerPreference !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
-      request.modelPreferenceLabel !== PRIVATE_ALPHA_PRODUCTION_MODEL ||
-      approvalScope.modelPreferenceLabel !== PRIVATE_ALPHA_PRODUCTION_MODEL ||
       request.executionMode !== PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE ||
       approvalScope.executionMode !== PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE
     ) {
@@ -1320,8 +1351,15 @@ function resolveExecutionTargetFromRequestAndApprovalScope(
       "bindingVersion" in approvalScope &&
       (request.bindingVersion !== PRIVATE_ALPHA_APPROVAL_BINDING_VERSION ||
         approvalScope.bindingVersion !== PRIVATE_ALPHA_APPROVAL_BINDING_VERSION ||
-        request.modelKey !== PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY ||
-        approvalScope.modelKey !== PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY ||
+        !isExactBoundLocalModelPair(
+          request.modelKey,
+          request.modelPreferenceLabel
+        ) ||
+        !isExactBoundLocalModelPair(
+          approvalScope.modelKey,
+          approvalScope.modelPreferenceLabel
+        ) ||
+        request.modelKey !== approvalScope.modelKey ||
         request.dataBoundary !== "local-machine" ||
         approvalScope.dataBoundary !== "local-machine" ||
         request.cloudDataTransferRequirement !== "not-required" ||
@@ -1330,7 +1368,11 @@ function resolveExecutionTargetFromRequestAndApprovalScope(
       return null;
     }
 
-    return buildLocalExecutionTarget();
+    return buildLocalExecutionTarget(
+      "bindingVersion" in request
+        ? request.modelKey
+        : PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY
+    );
   }
 
   if (
@@ -1364,9 +1406,7 @@ function isCloudExecutionTarget(
 function resolveExecutionTargetModelKey(
   target: PrivateAlphaExecutionTarget
 ): PrivateAlphaRuntimeModelKey {
-  return target.kind === "local"
-    ? PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY
-    : target.modelKey;
+  return target.modelKey;
 }
 
 function validateStoredRunRequest(
@@ -1518,6 +1558,31 @@ function validateStoredRunRequest(
         executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
         bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
         modelKey: PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+        cloudDataTransferRequirement: "not-required",
+      };
+    case PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY:
+      if (
+        providerPreference !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
+        value.modelPreferenceLabel !== PRIVATE_ALPHA_OLLAMA_120B_MODEL ||
+        executionMode !== PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE ||
+        binding.dataBoundary !== "local-machine" ||
+        binding.cloudDataTransferRequirement !== "not-required"
+      ) {
+        return null;
+      }
+
+      return {
+        normalizedRequestText: value.normalizedRequestText,
+        redactedPreview: value.redactedPreview,
+        capability: value.capability,
+        providerPreference: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        modelPreferenceLabel: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        maximumOutputTokens: value.maximumOutputTokens,
+        retentionMode: "local-private-alpha",
+        executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
         dataBoundary: "local-machine",
         cloudDataTransferRequirement: "not-required",
       };
@@ -1724,6 +1789,31 @@ function validateStoredApprovalScope(
         executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
         bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
         modelKey: PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+        cloudDataTransferRequirement: "not-required",
+      };
+    case PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY:
+      if (
+        providerPreference !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
+        value.modelPreferenceLabel !== PRIVATE_ALPHA_OLLAMA_120B_MODEL ||
+        executionMode !== PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE ||
+        binding.dataBoundary !== "local-machine" ||
+        binding.cloudDataTransferRequirement !== "not-required"
+      ) {
+        return null;
+      }
+
+      return {
+        runId: value.runId,
+        capability: value.capability,
+        normalizedRequestHash: value.normalizedRequestHash,
+        providerPreference: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        modelPreferenceLabel: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        maximumOutputTokens: value.maximumOutputTokens,
+        retentionMode: "local-private-alpha",
+        executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
         dataBoundary: "local-machine",
         cloudDataTransferRequirement: "not-required",
       };
@@ -2060,9 +2150,19 @@ function validateStoredExecutionRecord(
     "status",
     "totalDurationNanoseconds",
   ];
+  const localBindingRequired =
+    target.kind === "local" &&
+    target.modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY;
   const targetSpecificExecutionKeys =
     target.kind === "local"
-      ? executionKeys
+      ? localBindingRequired
+        ? [
+            ...executionKeys,
+            "bindingVersion",
+            "dataBoundary",
+            "modelKey",
+          ]
+        : executionKeys
       : [
           ...executionKeys,
           "bindingVersion",
@@ -2106,10 +2206,21 @@ function validateStoredExecutionRecord(
   }
 
   if (target.kind === "local") {
+    if (localBindingRequired) {
+      if (
+        !hasBindingVersion ||
+        !hasModelKey ||
+        !hasDataBoundary ||
+        value.bindingVersion !== PRIVATE_ALPHA_APPROVAL_BINDING_VERSION ||
+        value.modelKey !== target.modelKey ||
+        value.dataBoundary !== target.dataBoundary
+      ) {
+        return null;
+      }
+    } else if (hasBindingVersion || hasModelKey || hasDataBoundary) {
+      return null;
+    }
     if (
-      hasBindingVersion ||
-      hasModelKey ||
-      hasDataBoundary ||
       hasCloudExecutionAcknowledgement ||
       hasGroqFreeTierExecutionConfirmation
     ) {
@@ -2304,13 +2415,25 @@ function validateStoredExecutionRecord(
       return null;
     }
 
-    const record: PrivateAlphaLocalExecutionRecord = {
+    if (target.modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY) {
+      const record: PrivateAlphaLocal120bExecutionRecord = {
+        ...commonFields,
+        provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        model: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+        errorCode,
+      };
+      return record;
+    }
+
+    const record: PrivateAlphaLocal20bExecutionRecord = {
       ...commonFields,
       provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
       model: PRIVATE_ALPHA_PRODUCTION_MODEL,
       errorCode,
     };
-
     return record;
   }
 
@@ -4887,10 +5010,9 @@ function verifyResolvedProviderAdapterIdentity(
   if (
     adapter.identity.providerId !== target.provider ||
     adapter.identity.modelId !== target.model ||
+    adapter.identity.modelKey !== target.modelKey ||
     adapter.identity.dataBoundary !== target.dataBoundary ||
-    adapter.identity.approvedMaximumOutputTokens < maximumOutputTokens ||
-    (isCloudExecutionTarget(target) &&
-      adapter.identity.modelKey !== target.modelKey)
+    adapter.identity.approvedMaximumOutputTokens < maximumOutputTokens
   ) {
     throw new PrivateAlphaStoreError(
       409,
@@ -4928,7 +5050,21 @@ function buildExecutingExecutionRecord(input: {
   } as const;
 
   if (input.target.kind === "local") {
-    const record: PrivateAlphaLocalExecutionRecord = {
+    if (
+      input.target.modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY
+    ) {
+      const record: PrivateAlphaLocal120bExecutionRecord = {
+        ...commonFields,
+        provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        model: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+        errorCode: null,
+      };
+      return record;
+    }
+    const record: PrivateAlphaLocal20bExecutionRecord = {
       ...commonFields,
       provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
       model: PRIVATE_ALPHA_PRODUCTION_MODEL,
@@ -5015,7 +5151,21 @@ function buildBlockedExecutionRecord(
       throw new PrivateAlphaStoreError(500, "Execution record error code was invalid.");
     }
 
-    const record: PrivateAlphaLocalExecutionRecord = {
+    if (
+      input.target.modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY
+    ) {
+      const record: PrivateAlphaLocal120bExecutionRecord = {
+        ...commonFields,
+        provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        model: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+        errorCode: input.errorCode,
+      };
+      return record;
+    }
+    const record: PrivateAlphaLocal20bExecutionRecord = {
       ...commonFields,
       provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
       model: PRIVATE_ALPHA_PRODUCTION_MODEL,
@@ -5106,7 +5256,10 @@ function buildFailedExecutionRecord(
   } as const;
 
   if (input.target.kind === "local") {
-    if (input.run.execution.provider !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID) {
+    if (
+      input.run.execution.provider !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
+      input.run.execution.model !== input.target.model
+    ) {
       throw new PrivateAlphaStoreError(500, "Execution record target was invalid.");
     }
 
@@ -5114,7 +5267,22 @@ function buildFailedExecutionRecord(
       throw new PrivateAlphaStoreError(500, "Execution record error code was invalid.");
     }
 
-    const record: PrivateAlphaLocalExecutionRecord = {
+    if (
+      input.target.modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY
+    ) {
+      const record: PrivateAlphaLocal120bExecutionRecord = {
+        ...failedFields,
+        status: "failed",
+        provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        model: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+        errorCode: input.errorCode,
+      };
+      return record;
+    }
+    const record: PrivateAlphaLocal20bExecutionRecord = {
       ...failedFields,
       status: "failed",
       provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
@@ -5307,11 +5475,28 @@ function buildSucceededExecutionRecord(input: {
   } as const;
 
   if (input.target.kind === "local") {
-    if (input.run.execution.provider !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID) {
+    if (
+      input.run.execution.provider !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
+      input.run.execution.model !== input.target.model
+    ) {
       throw new PrivateAlphaStoreError(500, "Execution record target was invalid.");
     }
 
-    const record: PrivateAlphaLocalExecutionRecord = {
+    if (
+      input.target.modelKey === PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY
+    ) {
+      const record: PrivateAlphaLocal120bExecutionRecord = {
+        ...completedFields,
+        status: "succeeded",
+        provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        model: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
+        dataBoundary: "local-machine",
+      };
+      return record;
+    }
+    const record: PrivateAlphaLocal20bExecutionRecord = {
       ...completedFields,
       status: "succeeded",
       provider: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
@@ -5521,8 +5706,10 @@ function resolveProviderAdapterForExecutionTarget(
     if (options.providerAdapter) {
       return options.providerAdapter;
     }
-
-    return getLocalStatusAdapter();
+    if (target.modelKey === PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY) {
+      return getLocalStatusAdapter();
+    }
+    return createPrivateAlphaProviderAdapterForModelKey(target.modelKey);
   }
 
   return createPrivateAlphaProviderAdapterForModelKey(modelKey);
@@ -6231,9 +6418,11 @@ export function createPrivateAlphaStore(
       }
       if (
         createValidation.value.capability !== "text" ||
-        createValidation.value.modelPreferenceLabel !== "gpt-oss:20b" ||
         createValidation.value.maximumOutputTokens !== 4096 ||
-        createValidation.value.modelKey !== PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY
+        !isExactBoundLocalModelPair(
+          createValidation.value.modelKey,
+          createValidation.value.modelPreferenceLabel
+        )
       ) {
         throw new PrivateAlphaStoreError(
           409,

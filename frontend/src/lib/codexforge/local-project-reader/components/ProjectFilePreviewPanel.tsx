@@ -17,11 +17,12 @@ export function ProjectFilePreviewPanel({
   return (
     <section
       data-codexforge-project-file-preview-panel="ProjectFilePreviewPanel renders read-only file preview no raw giant JSON"
+      aria-labelledby="project-file-preview"
       style={panel}
     >
       <div style={header}>
         <div>
-          <div style={eyebrow}>Read-only preview</div>
+          <h3 id="project-file-preview" tabIndex={-1} style={heading}>File preview</h3>
           <strong style={selected}>{selectedPath || "No file selected"}</strong>
         </div>
         <button type="button" onClick={onRead} disabled={!selectedPath || loading} style={button}>
@@ -32,6 +33,9 @@ export function ProjectFilePreviewPanel({
       {preview ? (
         <>
           <pre
+            tabIndex={0}
+            role="region"
+            aria-label="File contents"
             style={previewBox}
             data-codexforge-file-path-panel-overflow="file path panels wrap safely overflowX auto no file writes"
             data-codexforge-file-preview-code-panel="codeBlock jsonPreview overflowX auto whiteSpace pre no overflowWrap anywhere no wordBreak break-word read-only no file writes"
@@ -65,22 +69,23 @@ const panel: CSSProperties = {
 const header: CSSProperties = {
   alignItems: "start",
   display: "flex",
+  flexWrap: "wrap",
   gap: 10,
   justifyContent: "space-between",
   minWidth: 0,
   maxWidth: "100%",
 };
 
-const eyebrow: CSSProperties = {
-  color: "#93c5fd",
-  fontSize: 11,
-  fontWeight: 900,
-  textTransform: "uppercase",
+const heading: CSSProperties = {
+  color: "#f8fafc",
+  fontSize: "1.125rem",
+  margin: "0 0 4px",
+  scrollMarginBlockStart: "5rem",
 };
 
 const selected: CSSProperties = {
   display: "block",
-  fontSize: 14,
+  fontSize: "1rem",
   lineHeight: 1.35,
   overflowWrap: "anywhere",
   wordBreak: "break-word",
@@ -94,7 +99,7 @@ const button: CSSProperties = {
   color: "#ccfbf1",
   cursor: "pointer",
   flex: "0 0 auto",
-  fontSize: 12,
+  fontSize: "0.9375rem",
   fontWeight: 850,
   padding: "9px 10px",
 };
@@ -104,8 +109,8 @@ const previewBox: CSSProperties = {
   border: "1px solid rgba(148,163,184,0.14)",
   borderRadius: 8,
   color: "#dbeafe",
-  fontSize: 12,
-  lineHeight: 1.45,
+  fontSize: "0.9375rem",
+  lineHeight: 1.6,
   margin: 0,
   maxHeight: 430,
   overflowX: "auto",
@@ -122,15 +127,15 @@ const meta: CSSProperties = {
   color: "#93c5fd",
   display: "flex",
   flexWrap: "wrap",
-  fontSize: 11,
+  fontSize: "0.875rem",
   fontWeight: 850,
   gap: 8,
 };
 
 const note: CSSProperties = {
   color: "#cbd5e1",
-  fontSize: 12,
-  lineHeight: 1.45,
+  fontSize: "0.9375rem",
+  lineHeight: 1.5,
   margin: 0,
   overflowWrap: "anywhere",
   wordBreak: "break-word",
@@ -142,7 +147,7 @@ const errorBox: CSSProperties = {
   border: "1px solid rgba(248,113,113,0.22)",
   borderRadius: 8,
   color: "#fecaca",
-  fontSize: 12,
+  fontSize: "0.9375rem",
   lineHeight: 1.4,
   padding: 10,
   overflowWrap: "anywhere",

@@ -14,8 +14,8 @@ import {
 
 /* ================= STORAGE KEYS ================= */
 
-const STORAGE_KEY = `codexforge_brain_graph_v${CODEXFORGE_BRAIN_GRAPH_VERSION}`;
-const LEGACY_STORAGE_KEYS = [
+export const STORAGE_KEY = `codexforge_brain_graph_v${CODEXFORGE_BRAIN_GRAPH_VERSION}`;
+export const LEGACY_STORAGE_KEYS = [
   "codexforge_brain_graph_v1",
 ] as const;
 
@@ -159,18 +159,16 @@ function normalizeMeta(
 
 function normalizeDataRecord(raw: unknown): Record<string, unknown> | null {
   if (!isRecord(raw)) return null;
-
-  const next: Record<string, unknown> = {};
-
-  for (const [key, value] of Object.entries(raw)) {
-    if (value === undefined) continue;
-    next[key] = value;
-  }
-
-  return next;
+  return Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined));
 }
 
-function normalizeNode(raw: unknown): CodexForgeBrainNode | null {
+function displayMeta(meta: Partial<CodexForgeBrainBaseMeta>): CodexForgeBrainBaseMeta {
+  const createdAt = isFiniteNumber(meta.createdAt) ? meta.createdAt : 0;
+  const updatedAt = isFiniteNumber(meta.updatedAt) ? meta.updatedAt : createdAt;
+  return { ...normalizeMeta(meta), createdAt, updatedAt };
+}
+
+function normalizeNode(raw: unknown, readMeta: typeof displayMeta): CodexForgeBrainNode | null {
   if (!isRecord(raw)) return null;
   if (!isNonEmptyString(raw.id)) return null;
   if (!isNonEmptyString(raw.kind)) return null;
@@ -191,7 +189,7 @@ function normalizeNode(raw: unknown): CodexForgeBrainNode | null {
       ...data,
       label,
     } as CodexForgeBrainNode["data"],
-    meta: normalizeMeta(isRecord(raw.meta) ? (raw.meta as Partial<CodexForgeBrainBaseMeta>) : {}),
+    meta: readMeta(isRecord(raw.meta) ? (raw.meta as Partial<CodexForgeBrainBaseMeta>) : {}),
   };
 
   if (isRecord(raw.graph)) {
@@ -218,7 +216,7 @@ function normalizeNode(raw: unknown): CodexForgeBrainNode | null {
   return node;
 }
 
-function normalizeEdge(raw: unknown): CodexForgeBrainEdge | null {
+function normalizeEdge(raw: unknown, readMeta: typeof displayMeta): CodexForgeBrainEdge | null {
   if (!isRecord(raw)) return null;
   if (!isNonEmptyString(raw.id)) return null;
   if (!isNonEmptyString(raw.kind)) return null;
@@ -231,7 +229,7 @@ function normalizeEdge(raw: unknown): CodexForgeBrainEdge | null {
     kind: raw.kind.trim() as CodexForgeBrainEdge["kind"],
     from: raw.from.trim(),
     to: raw.to.trim(),
-    meta: normalizeMeta(isRecord(raw.meta) ? (raw.meta as Partial<CodexForgeBrainBaseMeta>) : {}),
+    meta: readMeta(isRecord(raw.meta) ? (raw.meta as Partial<CodexForgeBrainBaseMeta>) : {}),
   };
 
   if (isNonEmptyString(raw.label)) {
@@ -245,8 +243,7 @@ function normalizeEdge(raw: unknown): CodexForgeBrainEdge | null {
   return edge;
 }
 
-function normalizeGraphMeta(raw: unknown): CodexForgeBrainGraph["meta"] {
-  const t = now();
+function normalizeGraphMeta(raw: unknown, t: number): CodexForgeBrainGraph["meta"] {
 
   if (!isRecord(raw)) {
     return {
@@ -270,11 +267,12 @@ function normalizeGraphMeta(raw: unknown): CodexForgeBrainGraph["meta"] {
   };
 }
 
-function normalizeGraph(raw: unknown): CodexForgeBrainGraph {
-  const empty = createEmptyGraph();
+function normalizeGraph(raw: unknown, readOnly = false): CodexForgeBrainGraph {
+  const fallbackTime = readOnly ? 0 : now();
+  const readMeta = readOnly ? displayMeta : normalizeMeta;
 
   if (!isRecord(raw)) {
-    return empty;
+    return { version: CODEXFORGE_BRAIN_GRAPH_VERSION, nodes: [], edges: [], meta: normalizeGraphMeta(null, fallbackTime) };
   }
 
   const rawNodes = Array.isArray(raw.nodes) ? raw.nodes : [];
@@ -282,14 +280,14 @@ function normalizeGraph(raw: unknown): CodexForgeBrainGraph {
 
   const nodeMap = new Map<CodexForgeBrainNodeId, CodexForgeBrainNode>();
   for (const candidate of rawNodes) {
-    const node = normalizeNode(candidate);
+    const node = normalizeNode(candidate, readMeta);
     if (!node) continue;
     nodeMap.set(node.id, node);
   }
 
   const edgeMap = new Map<string, CodexForgeBrainEdge>();
   for (const candidate of rawEdges) {
-    const edge = normalizeEdge(candidate);
+    const edge = normalizeEdge(candidate, readMeta);
     if (!edge) continue;
     if (!nodeMap.has(edge.from) || !nodeMap.has(edge.to)) continue;
     edgeMap.set(edge.id, edge);
@@ -299,7 +297,7 @@ function normalizeGraph(raw: unknown): CodexForgeBrainGraph {
     version: CODEXFORGE_BRAIN_GRAPH_VERSION,
     nodes: [...nodeMap.values()],
     edges: [...edgeMap.values()],
-    meta: normalizeGraphMeta(raw.meta),
+    meta: normalizeGraphMeta(raw.meta, fallbackTime),
   };
 }
 
@@ -313,20 +311,20 @@ function hasNode(graph: CodexForgeBrainGraph, id: CodexForgeBrainNodeId): boolea
   return graph.nodes.some((node) => node.id === id);
 }
 
-function readStoredGraphRaw(): unknown {
+function readStoredGraphRaw(parse: (serialized: string) => unknown = serialized => safeParse(serialized, null)): unknown {
   if (typeof window === "undefined") {
     return null;
   }
 
   const currentRaw = localStorage.getItem(STORAGE_KEY);
   if (currentRaw) {
-    return safeParse<unknown>(currentRaw, null);
+    return parse(currentRaw);
   }
 
   for (const legacyKey of LEGACY_STORAGE_KEYS) {
     const legacyRaw = localStorage.getItem(legacyKey);
     if (legacyRaw) {
-      return safeParse<unknown>(legacyRaw, null);
+      return parse(legacyRaw);
     }
   }
 
@@ -350,6 +348,46 @@ export function createEmptyGraph(): CodexForgeBrainGraph {
 }
 
 /* ================= LOAD / SAVE ================= */
+
+/** Read either stored version for display without migrating or rewriting browser data. */
+export function readBrainGraph(): CodexForgeBrainGraph {
+  const parsed = readStoredGraphRaw(JSON.parse);
+  if (parsed !== null && (!isRecord(parsed) || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges))) {
+    throw new Error("The saved graph has an unreadable format.");
+  }
+  return normalizeGraph(parsed, true);
+}
+
+/** Decode every row before validation. The normal display path can discard broken links and duplicate IDs. */
+export function decodeReviewedGraphCopy(raw: unknown): CodexForgeBrainGraph {
+  if (!isRecord(raw) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges) ||
+      (raw.version !== undefined && raw.version !== 1 && raw.version !== CODEXFORGE_BRAIN_GRAPH_VERSION)) {
+    throw new Error("Choose a supported reviewed graph JSON file.");
+  }
+  const nodes = raw.nodes.map(candidate => {
+    const node = normalizeNode(candidate, displayMeta);
+    if (!node || node.id !== candidate.id || Object.hasOwn(Object.prototype, node.id)) {
+      throw new Error("A node has an invalid ID or data.");
+    }
+    const data = node.data;
+    for (const field of ["label", "summary", "description", "domain", "sourceId", "text", "content", "nextAction"]) {
+      if (field in data && typeof (data as Record<string, unknown>)[field] !== "string") {
+        throw new Error("A node has an invalid text field.");
+      }
+    }
+    if (data.tags !== undefined && (!Array.isArray(data.tags) || !data.tags.every(tag => typeof tag === "string"))) {
+      throw new Error("A node has invalid tags.");
+    }
+    return node;
+  });
+  const edges = raw.edges.map(candidate => {
+    const edge = normalizeEdge(candidate, displayMeta);
+    if (!edge || edge.id !== candidate.id || edge.from !== candidate.from || edge.to !== candidate.to ||
+        (edge.label !== undefined && typeof edge.label !== "string")) throw new Error("A relationship has an invalid ID, endpoint or label.");
+    return edge;
+  });
+  return { version: CODEXFORGE_BRAIN_GRAPH_VERSION, nodes, edges, meta: normalizeGraphMeta(raw.meta, 0) };
+}
 
 export function loadBrainGraph(): CodexForgeBrainGraph {
   if (typeof window === "undefined") {

@@ -1,3 +1,5 @@
+import { JARVIS_CHAT_MAX_TURNS } from "./jarvis-chat-policy";
+import { isGmailMessageSource } from "../work-email/work-email-types";
 import {
   JARVIS_CHAT_AUDIT_EVENT_TYPES,
   JARVIS_CHAT_CONVERSATION_STATES,
@@ -39,12 +41,14 @@ const TURN_STATES = new Set<string>(JARVIS_CHAT_TURN_STATES);
 const AUDIT_TYPES = new Set<string>(JARVIS_CHAT_AUDIT_EVENT_TYPES);
 const ACTIONS = new Set<string>(JARVIS_CHAT_MUTATION_ACTIONS);
 const RETAINED_MUTATION_KEY_LIMIT = 8;
-type RetainedMutationKey = Readonly<{
+type RetainedMutationKey = {
   action: JarvisChatMutationAction;
   canonicalRequest: string;
   conversationId: string | null;
   idempotencyKey: string;
-}>;
+  activeRequests: number;
+  retryPublication?: () => Promise<unknown>;
+};
 const retainedMutationKeys = new Map<string, RetainedMutationKey>();
 
 const ACTION_BY_INPUT: Readonly<Record<JarvisChatActionInput["action"], JarvisChatMutationAction>> = {
@@ -160,7 +164,8 @@ function readMessage(value: unknown, role: "user" | "assistant"): JarvisChatMess
   const item = record(value);
   if (
     !item ||
-    !exact(item, ["messageId", "role", "text", "textDigest", "createdAt"]) ||
+    !exact(item, ["messageId", "role", "text", "textDigest", "createdAt", ...("gmailSource" in item ? ["gmailSource"] : [])]) ||
+    ("gmailSource" in item && (role !== "user" || !isGmailMessageSource(item.gmailSource))) ||
     typeof item.messageId !== "string" ||
     !ID24.test(item.messageId) ||
     item.role !== role ||
@@ -175,6 +180,7 @@ function readMessage(value: unknown, role: "user" | "assistant"): JarvisChatMess
     text: item.text,
     textDigest: item.textDigest,
     createdAt: item.createdAt,
+    ...(isGmailMessageSource(item.gmailSource) && { gmailSource: item.gmailSource }),
   };
 }
 
@@ -222,6 +228,20 @@ function readEnvelope(value: unknown): JarvisChatProviderEnvelope {
 function readBinding(value: unknown, ownershipBindingId: string, envelopeDigest: string): JarvisChatRunBinding | null {
   if (value === null) return null;
   const item = record(value);
+  const localIdentity =
+    item?.modelKey === "ollama-local::gpt-oss:20b" &&
+    item.runtimeModel === "gpt-oss:20b"
+      ? {
+          modelKey: "ollama-local::gpt-oss:20b" as const,
+          runtimeModel: "gpt-oss:20b" as const,
+        }
+      : item?.modelKey === "ollama-local::gpt-oss:120b" &&
+          item.runtimeModel === "gpt-oss:120b"
+        ? {
+            modelKey: "ollama-local::gpt-oss:120b" as const,
+            runtimeModel: "gpt-oss:120b" as const,
+          }
+        : null;
   if (
     !item ||
     !exact(item, ["sourceRunId", "ownershipBindingId", "runRevision", "approvalScopeHash", "requestEnvelopeDigest", "providerKey", "modelKey", "runtimeModel", "dataBoundary", "maximumOutputTokens"]) ||
@@ -233,8 +253,7 @@ function readBinding(value: unknown, ownershipBindingId: string, envelopeDigest:
     !DIGEST.test(item.approvalScopeHash) ||
     item.requestEnvelopeDigest !== envelopeDigest ||
     item.providerKey !== "ollama-local" ||
-    item.modelKey !== "ollama-local::gpt-oss:20b" ||
-    item.runtimeModel !== "gpt-oss:20b" ||
+    localIdentity === null ||
     item.dataBoundary !== "local-machine" ||
     item.maximumOutputTokens !== 4096
   ) malformed("Jarvis chat response contained an invalid run binding.");
@@ -245,18 +264,85 @@ function readBinding(value: unknown, ownershipBindingId: string, envelopeDigest:
     approvalScopeHash: item.approvalScopeHash,
     requestEnvelopeDigest: item.requestEnvelopeDigest,
     providerKey: "ollama-local",
-    modelKey: "ollama-local::gpt-oss:20b",
-    runtimeModel: "gpt-oss:20b",
+    ...localIdentity,
     dataBoundary: "local-machine",
     maximumOutputTokens: 4096,
   };
+}
+
+function readBrainRouting(value: unknown): JarvisChatTurn["brainRouting"] {
+  if (value === undefined) return undefined;
+  const item = record(value);
+  if (
+    !item ||
+    !exact(item, ["mode", "turnKey", "decision", "resultOrigin"]) ||
+    item.mode !== "on" ||
+    typeof item.turnKey !== "string" ||
+    !DIGEST.test(item.turnKey) ||
+    (item.resultOrigin !== null &&
+      item.resultOrigin !== "brain-memory" &&
+      item.resultOrigin !== "ollama-local" &&
+      item.resultOrigin !== "brain-teacher-guided-local")
+  ) malformed("Jarvis chat response contained malformed Brain routing evidence.");
+  if (item.decision === null) {
+    if (item.resultOrigin !== null) {
+      malformed("Jarvis chat response contained premature Brain result provenance.");
+    }
+    return {
+      mode: "on",
+      turnKey: item.turnKey,
+      decision: null,
+      resultOrigin: null,
+    };
+  }
+  const decision = record(item.decision);
+  if (
+    !decision ||
+    !exact(decision, ["route", "reason", "answer", "guidance", "teacherModel", "inputTokens", "outputTokens"]) ||
+    (decision.route !== "memory" && decision.route !== "local" && decision.route !== "teacher") ||
+    typeof decision.reason !== "string" ||
+    typeof decision.guidance !== "string" ||
+    (decision.answer !== null && typeof decision.answer !== "string") ||
+    (decision.teacherModel !== null && typeof decision.teacherModel !== "string") ||
+    (decision.inputTokens !== null && !nonnegative(decision.inputTokens)) ||
+    (decision.outputTokens !== null && !nonnegative(decision.outputTokens))
+  ) malformed("Jarvis chat response contained an invalid Brain decision.");
+  if (
+    (decision.route === "memory" &&
+      (decision.answer === null ||
+        decision.teacherModel !== null ||
+        (item.resultOrigin !== null && item.resultOrigin !== "brain-memory"))) ||
+    (decision.route === "local" &&
+      (decision.answer !== null ||
+        decision.teacherModel !== null ||
+        (item.resultOrigin !== null && item.resultOrigin !== "ollama-local"))) ||
+    (decision.route === "teacher" &&
+      (decision.answer !== null ||
+        decision.teacherModel === null ||
+        !decision.guidance ||
+        (item.resultOrigin !== null && item.resultOrigin !== "brain-teacher-guided-local")))
+  ) malformed("Jarvis chat response crossed its Brain route provenance.");
+  return {
+    mode: "on",
+    turnKey: item.turnKey,
+    decision: {
+      route: decision.route,
+      reason: decision.reason,
+      answer: decision.answer,
+      guidance: decision.guidance,
+      teacherModel: decision.teacherModel,
+      inputTokens: decision.inputTokens,
+      outputTokens: decision.outputTokens,
+    },
+    resultOrigin: item.resultOrigin,
+  } as JarvisChatTurn["brainRouting"];
 }
 
 function readTurn(value: unknown): JarvisChatTurn {
   const item = record(value);
   if (
     !item ||
-    !exact(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt"]) ||
+    !exact(item, ["turnId", "ordinal", "state", "userMessage", "assistantMessage", "contextMode", "ownershipBindingId", "envelope", "runBinding", "failureCode", "safeFailureMessage", "requestedAt", "updatedAt", ...("brainRouting" in item ? ["brainRouting"] : [])]) ||
     typeof item.turnId !== "string" ||
     !ID24.test(item.turnId) ||
     !positive(item.ordinal) ||
@@ -273,16 +359,34 @@ function readTurn(value: unknown): JarvisChatTurn {
   const assistantMessage = item.assistantMessage === null ? null : readMessage(item.assistantMessage, "assistant");
   const envelope = readEnvelope(item.envelope);
   const runBinding = readBinding(item.runBinding, item.ownershipBindingId, envelope.requestDigest);
+  const brainRouting = readBrainRouting(item.brainRouting);
   const failure = item.state === "failed" || item.state === "rejected";
+  const memoryCompletion =
+    brainRouting?.decision?.route === "memory" &&
+    brainRouting.resultOrigin === "brain-memory" &&
+    item.state === "succeeded";
   if (
     userMessage.createdAt !== item.requestedAt ||
     (item.state === "succeeded") !== (assistantMessage !== null) ||
     (assistantMessage !== null && assistantMessage.createdAt !== item.updatedAt) ||
-    (runBinding === null && !["binding", "failed", "rejected"].includes(item.state)) ||
+    (runBinding === null &&
+      !["binding", "failed", "rejected"].includes(item.state) &&
+      !memoryCompletion) ||
     (runBinding !== null && item.state === "binding") ||
     failure !== (typeof item.failureCode === "string" && typeof item.safeFailureMessage === "string") ||
     (item.failureCode !== null && (typeof item.failureCode !== "string" || !SAFE_CODE.test(item.failureCode))) ||
-    (item.safeFailureMessage !== null && typeof item.safeFailureMessage !== "string")
+    (item.safeFailureMessage !== null && typeof item.safeFailureMessage !== "string") ||
+    (brainRouting?.decision === null && item.state !== "binding") ||
+    (brainRouting?.decision?.route === "memory" &&
+      (!memoryCompletion || runBinding !== null)) ||
+    ((brainRouting?.decision?.route === "local" ||
+      brainRouting?.decision?.route === "teacher") &&
+      (item.state === "succeeded"
+        ? brainRouting.resultOrigin !==
+          (brainRouting.decision.route === "teacher"
+            ? "brain-teacher-guided-local"
+            : "ollama-local")
+        : brainRouting.resultOrigin !== null))
   ) malformed("Jarvis chat response contained an inconsistent turn.");
   return {
     turnId: item.turnId,
@@ -298,6 +402,7 @@ function readTurn(value: unknown): JarvisChatTurn {
     safeFailureMessage: item.safeFailureMessage as string | null,
     requestedAt: item.requestedAt,
     updatedAt: item.updatedAt,
+    ...(brainRouting ? { brainRouting } : {}),
   };
 }
 
@@ -392,7 +497,7 @@ function readConversation(value: unknown, expectedId?: string): JarvisChatConver
     typeof item.currentTurnId !== "string" ||
     !ID24.test(item.currentTurnId) ||
     !Array.isArray(item.turns) ||
-    item.turns.length < 1 ||
+    item.turns.length < 1 || item.turns.length > JARVIS_CHAT_MAX_TURNS ||
     !Array.isArray(item.auditEvents) ||
     !Array.isArray(item.idempotencyRecords) ||
     (item.previousRecordDigest !== null && (typeof item.previousRecordDigest !== "string" || !DIGEST.test(item.previousRecordDigest))) ||
@@ -448,7 +553,7 @@ function readSummary(value: unknown): JarvisChatConversationSummary {
     !positive(item.revision) ||
     (item.state === "deleting"
       ? item.turnCount !== 0
-      : !positive(item.turnCount) || (item.turnCount as number) > 8) ||
+      : !positive(item.turnCount) || (item.turnCount as number) > JARVIS_CHAT_MAX_TURNS) ||
     !iso(item.createdAt) || !iso(item.updatedAt) ||
     typeof item.lastMessagePreview !== "string" || item.lastMessagePreview.length > 240 ||
     item.title.length < 1 || item.title.length > 80
@@ -522,10 +627,16 @@ function readMutation(payload: unknown, httpStatus: number, expectedId?: string)
 
 function readRuntimeStatus(payload: unknown): JarvisChatRuntimeStatus {
   const item = record(success(payload));
+  const hasExactLocalModel =
+    item !== null &&
+    ((item.modelKey === "ollama-local::gpt-oss:20b" &&
+      item.runtimeModel === "gpt-oss:20b") ||
+      (item.modelKey === "ollama-local::gpt-oss:120b" &&
+        item.runtimeModel === "gpt-oss:120b"));
   if (
     !item ||
     !exact(item, ["providerKey", "modelKey", "runtimeModel", "dataBoundary", "maximumOutputTokens", "costClass", "approvalMode", "streaming", "memory", "killSwitchEngaged", "executionPermittedByPolicy", "providerAvailability"]) ||
-    item.providerKey !== "ollama-local" || item.modelKey !== "ollama-local::gpt-oss:20b" || item.runtimeModel !== "gpt-oss:20b" ||
+    item.providerKey !== "ollama-local" || !hasExactLocalModel ||
     item.dataBoundary !== "local-machine" || item.maximumOutputTokens !== 4096 || item.costClass !== "local-no-provider-token-charge" ||
     item.approvalMode !== "manual-approval-then-separate-execution" || item.streaming !== "unavailable" ||
     item.memory !== "current-conversation-or-none" || typeof item.killSwitchEngaged !== "boolean" ||
@@ -576,9 +687,10 @@ async function requestRetainedMutation<T>(
     canonicalRequest: string;
     conversationId: string | null;
   }>,
-  request: (idempotencyKey: string) => Promise<T>
+  request: (idempotencyKey: string, fromRefresh?: boolean) => Promise<T>
 ): Promise<T> {
-  const retained = suppliedKey === undefined ? retainedMutationKeys.get(signature) : undefined;
+  let retained = retainedMutationKeys.get(signature);
+  if (suppliedKey !== undefined && suppliedKey !== retained?.idempotencyKey) retained = undefined;
   let idempotencyKey = suppliedKey ?? retained?.idempotencyKey;
   if (!idempotencyKey) {
     if (retainedMutationKeys.size >= RETAINED_MUTATION_KEY_LIMIT) {
@@ -589,10 +701,18 @@ async function requestRetainedMutation<T>(
       );
     }
     idempotencyKey = buildJarvisChatClientIdempotencyKey();
-    retainedMutationKeys.set(signature, { ...evidence, idempotencyKey });
+    retained = { ...evidence, idempotencyKey, activeRequests: 0 };
+    retainedMutationKeys.set(signature, retained);
   }
+  const exactKey = idempotencyKey;
+  if (retained) retained.activeRequests++;
   try {
-    const result = await request(idempotencyKey);
+    const result = await request(exactKey).catch(error => {
+      if (!(error instanceof JarvisChatApiError && error.status === 503 && error.code === "briefing_pending")) throw error;
+      // This response proves the turn committed. Only a successful replay confirms publication.
+      if (retained) retained.retryPublication = () => request(exactKey, true);
+      return request(exactKey);
+    });
     if (retainedMutationKeys.get(signature)?.idempotencyKey === idempotencyKey) {
       retainedMutationKeys.delete(signature);
     }
@@ -606,12 +726,14 @@ async function requestRetainedMutation<T>(
         "concurrent_create_conflict",
         "lifecycle_conflict",
       ].includes(error.code);
-    if (!ambiguous) {
+    if (!ambiguous && !retained?.retryPublication) {
       if (retainedMutationKeys.get(signature)?.idempotencyKey === idempotencyKey) {
         retainedMutationKeys.delete(signature);
       }
     }
     throw error;
+  } finally {
+    if (retained) retained.activeRequests--;
   }
 }
 
@@ -632,7 +754,16 @@ export async function reconcileJarvisChatRetainedMutations(
       record.keyHash === keyHash &&
       record.requestDigest === requestDigest
     );
-    if (evidence && retainedMutationKeys.get(signature) === entry) {
+    if (evidence && retainedMutationKeys.get(signature) === entry && entry.activeRequests === 0) {
+      if (entry.retryPublication) {
+        entry.activeRequests++;
+        try {
+          await entry.retryPublication();
+        } finally {
+          entry.activeRequests--;
+        }
+        if (retainedMutationKeys.get(signature) !== entry) continue;
+      }
       retainedMutationKeys.delete(signature);
       retiredSignatures.push(signature);
     }
@@ -694,16 +825,17 @@ export function actOnJarvisChatConversation(
   const safeId = conversationId(id);
   const target = `${API_BASE}/conversations/${safeId}/actions`;
   const body = JSON.stringify(input);
+  const ifMatch = `"${input.expectedRevision}"`;
   return requestRetainedMutation(
     buildJarvisChatMutationSignature(safeId, input),
     idempotencyKey,
     { action: ACTION_BY_INPUT[input.action], canonicalRequest: canonicalizeMutationRequest(input), conversationId: safeId },
-    (exactKey) =>
+    (exactKey, fromRefresh) =>
       requestJarvisChat(target, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Idempotency-Key": exactKey, "If-Match": `"${input.expectedRevision}"` },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": exactKey, "If-Match": ifMatch },
         body,
-        signal,
+        signal: fromRefresh ? undefined : signal,
       }, (payload, status) => readMutation(payload, status, safeId))
   );
 }

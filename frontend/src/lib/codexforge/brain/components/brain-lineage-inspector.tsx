@@ -8,13 +8,15 @@ import { buildStableReactKey } from "./brain-react-key";
 type BrainLineageInspectorProps = {
   selectedNode?: CodexForgeBrainLineageNode | null;
   selectedEdge?: CodexForgeBrainLineageEdge | null;
+  record?: { title: string; rows: [string, string][] };
 };
 
 export function BrainLineageInspector({
   selectedNode,
   selectedEdge,
+  record,
 }: BrainLineageInspectorProps) {
-  const rows = selectedNode
+  const rows = record ? record.rows : selectedNode
     ? [
         ["Type", selectedNode.kind],
         ["Label", selectedNode.label],
@@ -38,7 +40,7 @@ export function BrainLineageInspector({
     <aside data-codexforge-brain-lineage-inspector style={panelStyle}>
       <div>
         <div style={eyebrowStyle}>Lineage inspector</div>
-        <h3 style={titleStyle}>Selected signal</h3>
+        <h3 style={titleStyle}>{record?.title ?? "Selected signal"}</h3>
       </div>
       {rows.length > 0 ? (
         <div style={rowGridStyle}>

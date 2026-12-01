@@ -167,13 +167,18 @@ foreach ($shortcut in @("Ctrl+K", "Cmd+K", "Escape", "G then G", "G then F", "G 
 
 foreach ($component in @(
   "BrainCommandPalette",
-  "BrainCommandStatusBar",
-  "BrainQuickJumpPanel",
   "BrainKeyboardShortcutsPanel"
 )) {
   Assert-Contains $commandCenterSource $component "command center imports/renders $component"
   Assert-Contains $commandCenterSource "<$component" "command center renders $component"
 }
+
+Assert-Contains $commandCenterSource 'buildBrainCommandRegistry({' "palette reads the command registry"
+Assert-Contains $commandCenterSource 'graphNodeCount: graph.nodes.length' "command status uses selected graph"
+Assert-Contains $commandCenterSource 'focusTargets,' "quick jump commands receive actual graph targets"
+Assert-Contains $commandCenterSource 'onSelectNode(command.targetId)' "focus command selects its actual target"
+Assert-Contains $commandCenterSource 'onKeyDown={handleCommandCenterKeyDown}' "keyboard controls are attached"
+Assert-Contains $commandCenterSource 'command.safety !== "read-only"' "unsafe commands cannot activate"
 
 foreach ($marker in @(
   "data-codexforge-brain-command-palette",

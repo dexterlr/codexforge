@@ -12,101 +12,59 @@ import styles from "./JarvisUnifiedProductShell.module.css";
 
 type JarvisReviewDestination = Readonly<{
   href: Route;
-  routeLabel: string;
   summary: string;
   title: string;
-  tone: "workflow" | "technical";
 }>;
 
 const JARVIS_FLOW_LANDMARKS = [
-  { href: "#jarvis-task-workspace", label: "Start / Chat" },
-  { href: "#jarvis-model-data-boundary", label: "Model & Data" },
+  { href: "#jarvis-task-workspace", label: "Conversation" },
   { href: "#jarvis-result-output", label: "Messages" },
-  { href: "#jarvis-current-run", label: "Current Turn" },
-  { href: "#jarvis-plan-approval", label: "Approval / Control" },
-  { href: "#jarvis-activity-audit", label: "Activity / Audit" },
-] as const;
-
-const JARVIS_WORKSPACE_FACTS = [
-  {
-    label: "Conversation storage",
-    value: "Bounded local history",
-  },
-  {
-    label: "Default local model",
-    value: "ollama-local::gpt-oss:20b",
-  },
-  {
-    label: "Data boundary",
-    value: "local-machine",
-  },
-  {
-    label: "Approval",
-    value: "Manual approval, then separate execute",
-  },
+  { href: "#jarvis-current-run", label: "Current turn" },
+  { href: "#jarvis-model-data-boundary", label: "Model and data" },
+  { href: "#jarvis-activity-audit", label: "Chat audit" },
+  { href: "#jarvis-advanced-tools", label: "Advanced tools" },
 ] as const;
 
 const JARVIS_REVIEW_DESTINATIONS = [
   {
     href: "/jarvis-websites",
-    routeLabel: "/jarvis-websites",
-    summary:
-      "Create one bounded static Website/Browser App v0 through exact local planning, approval, execution, validation, preview, repair, and export gates.",
+    summary: "Plan, preview, and export a static website or browser app.",
     title: "Static Website Creator",
-    tone: "workflow",
   },
   {
     href: "/files",
-    routeLabel: "/files",
-    summary:
-      "Inspect the active server-owned project workspace through the bounded file reader.",
+    summary: "Browse and read files in the active workspace.",
     title: "Project Files",
-    tone: "workflow",
   },
   {
     href: "/patch-preview-workbench",
-    routeLabel: "/patch-preview-workbench",
-    summary:
-      "Understand the explicit patch lifecycle; prepare and review a real proposal in Project Files.",
-    title: "Patch lifecycle",
-    tone: "workflow",
+    summary: "See how to prepare and approve proposed changes in Project Files.",
+    title: "Patch Review",
   },
   {
     href: "/validation",
-    routeLabel: "/validation",
-    summary:
-      "Open the allowlisted Validation Runner with its own explicit approval step.",
+    summary: "Review available project checks and approve a validation run.",
     title: "Validation",
-    tone: "workflow",
   },
   {
     href: "/jarvis-audit",
-    routeLabel: "/jarvis-audit",
-    summary: "Review persisted runs, approvals, results, and audit history.",
+    summary: "Look up saved runs, approvals, and results.",
     title: "Activity & Audit",
-    tone: "workflow",
   },
   {
     href: "/jarvis-safety",
-    routeLabel: "/jarvis-safety",
-    summary:
-      "Review kill-switch, approval, credential, and storage boundaries.",
+    summary: "Check execution controls, approval rules, and data storage.",
     title: "Safety & Settings",
-    tone: "workflow",
   },
   {
     href: "/video-workflows",
-    routeLabel: "/video-workflows",
-    summary: "Review video planning boundaries without implying generation or rendering is available.",
+    summary: "Explore video planning workflows and their limits.",
     title: "Video planning",
-    tone: "technical",
   },
   {
     href: "/provider-adapters",
-    routeLabel: "/provider-adapters",
-    summary: "Inspect provider setup, availability, and local execution constraints.",
-    title: "Provider Details",
-    tone: "technical",
+    summary: "See provider setup and local execution requirements.",
+    title: "Provider details",
   },
 ] as const satisfies readonly JarvisReviewDestination[];
 
@@ -125,70 +83,51 @@ export function AthenaLiveCommandCenterPanel() {
       >
         <div className={styles.jarvisWorkspaceHeroLayout}>
           <div className={styles.jarvisWorkspaceHeroCopy}>
-            <p className={styles.panelEyebrow}>Chat with Jarvis</p>
             <h1 id="jarvis-workspace-title" className={styles.liveAthenaTitle}>
               Jarvis Chat
             </h1>
             <p className={styles.liveAthenaSummary}>
-              Start or reopen a local conversation, then send one bounded message
-              for separate review, approval, and execution.
+              Chats stay on this machine. Ask Jarvis here and see what went into each reply.
             </p>
-            <div className={styles.jarvisReviewShortcuts}>
-              <Link className={styles.jarvisReviewShortcut} href="/work-assistant">
+            <nav className={styles.jarvisReviewShortcuts} aria-label="Jarvis review destinations">
+              <a
+                className={styles.jarvisComposeShortcut}
+                href="#jarvis-chat-composer"
+                onClick={() => document.getElementById("jarvis-chat-composer")?.focus({ preventScroll: true })}
+              >
+                Write a message
+              </a>
+              <a className={styles.jarvisReviewShortcut} href="#jarvis-review-tools">
+                Project tools
+              </a>
+              <Link className={styles.jarvisReviewShortcut} href="/work-assistant" prefetch={false}>
                 Work Assistant
               </Link>
-            </div>
+              <Link className={styles.jarvisReviewShortcut} href="/jarvis-chatbot/review" prefetch={false}>
+                Expert review
+              </Link>
+            </nav>
           </div>
 
           <details className={styles.privateAlphaTechnicalDetails}>
             <summary className={styles.privateAlphaDetailsSummary}>
-              Model, data, approval, limits, and workspace links
+              About local chat
             </summary>
             <div className={styles.privateAlphaDetailsBody}>
               <p className={styles.liveAthenaSupport}>
-                Chat is fixed to Ollama local with gpt-oss:20b, a local-machine data
-                boundary, and a 4096-token output ceiling. Conversation context is
-                opt-in per message. Nothing approves, executes, retries, or routes
-                to a cloud provider automatically.
+                Open Model and data to see the local model and output limit for new messages.
+                Choose whether to include earlier messages each time you write.
               </p>
-
-              <dl className={styles.jarvisWorkspaceFactGrid} aria-label="Jarvis workspace at a glance">
-                {JARVIS_WORKSPACE_FACTS.map((fact) => (
-                  <div key={fact.label} className={styles.jarvisWorkspaceFact}>
-                    <dt>{fact.label}</dt>
-                    <dd>{fact.value}</dd>
-                  </div>
-                ))}
-              </dl>
-
               <nav className={styles.jarvisFlowNavigation} aria-label="Jarvis workspace sections">
-                <ol className={styles.jarvisFlowList}>
-                  {JARVIS_FLOW_LANDMARKS.map((landmark, index) => (
+                <ul className={styles.jarvisFlowList}>
+                  {JARVIS_FLOW_LANDMARKS.map((landmark) => (
                     <li key={landmark.href} className={styles.jarvisFlowItem}>
                       <a className={styles.jarvisFlowLink} href={landmark.href}>
-                        <span aria-hidden="true" className={styles.jarvisFlowNumber}>
-                          {index + 1}
-                        </span>
-                        <span>{landmark.label}</span>
+                        {landmark.label}
                       </a>
                     </li>
                   ))}
-                </ol>
-              </nav>
-
-              <nav className={styles.jarvisReviewShortcuts} aria-label="Jarvis review destinations">
-                <span className={styles.jarvisReviewShortcutsLabel}>Review</span>
-                {JARVIS_REVIEW_DESTINATIONS.filter(
-                  (destination) => destination.tone === "workflow"
-                ).map((destination) => (
-                  <Link
-                    key={`shortcut-${destination.href}`}
-                    className={styles.jarvisReviewShortcut}
-                    href={destination.href}
-                  >
-                    {destination.title}
-                  </Link>
-                ))}
+                </ul>
               </nav>
             </div>
           </details>
@@ -197,23 +136,15 @@ export function AthenaLiveCommandCenterPanel() {
 
       <JarvisChatPanel draftHandoff={draftHandoff} />
 
-      <JarvisAdvancedToolsPanel onUsePrompt={setDraftHandoff} />
-
       <section
         id="jarvis-review-tools"
         className={styles.jarvisReviewTools}
         aria-labelledby="jarvis-review-tools-title"
+        tabIndex={-1}
       >
         <div className={styles.jarvisReviewToolsHeader}>
-          <div>
-            <p className={styles.panelEyebrow}>Review and continue</p>
-            <h2 id="jarvis-review-tools-title" className={styles.panelTitle}>
-              Open the output, changes, validation, or history you need
-            </h2>
-          </div>
-          <Link className={styles.jarvisBackToTaskLink} href="/jarvis#jarvis-task-workspace">
-            Back to task flow
-          </Link>
+          <h2 id="jarvis-review-tools-title" className={styles.panelTitle}>Project tools</h2>
+          <a className={styles.jarvisReviewShortcut} href="#jarvis-task-workspace">Back to chat</a>
         </div>
 
         <nav
@@ -221,27 +152,28 @@ export function AthenaLiveCommandCenterPanel() {
           aria-label="Jarvis project and review tools"
           data-codexforge-athena-quick-links="true"
         >
-          {JARVIS_REVIEW_DESTINATIONS.map((destination) => (
-            <Link
-              key={destination.href}
-              className={`${styles.liveAthenaQuickLink} ${
-                destination.tone === "technical" ? styles.jarvisTechnicalQuickLink : ""
-              }`}
-              href={destination.href}
-            >
-              <div className={styles.liveAthenaQuickLinkHeader}>
-                <h3 className={styles.liveAthenaQuickLinkTitle}>{destination.title}</h3>
-                <span className={styles.liveAthenaQuickLinkRoute}>
-                  {destination.tone === "technical"
-                    ? "Technical detail"
-                    : destination.routeLabel}
-                </span>
-              </div>
-              <p className={styles.liveAthenaQuickLinkSummary}>{destination.summary}</p>
-            </Link>
-          ))}
+          {JARVIS_REVIEW_DESTINATIONS.map((destination) => {
+            const titleId = `jarvis-tool-title-${destination.href.slice(1)}`;
+            const summaryId = `jarvis-tool-summary-${destination.href.slice(1)}`;
+
+            return (
+              <Link
+                key={destination.href}
+                className={styles.liveAthenaQuickLink}
+                href={destination.href}
+                aria-labelledby={titleId}
+                aria-describedby={summaryId}
+                prefetch={false}
+              >
+                <h3 id={titleId} className={styles.liveAthenaQuickLinkTitle}>{destination.title}</h3>
+                <p id={summaryId} className={styles.liveAthenaQuickLinkSummary}>{destination.summary}</p>
+              </Link>
+            );
+          })}
         </nav>
       </section>
+
+      <JarvisAdvancedToolsPanel onUsePrompt={setDraftHandoff} />
     </div>
   );
 }

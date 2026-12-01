@@ -80,29 +80,29 @@ foreach ($file in $uiFiles + $componentFiles + $preservedFiles) {
   Assert-FileExists $file
 }
 
-$indexSource = Get-Content -Raw "$uiDir\index.ts"
-$tokensSource = Get-Content -Raw "$uiDir\brain-ui-tokens.ts"
-$primitivesSource = Get-Content -Raw "$uiDir\brain-ui-primitives.tsx"
-$responsiveSource = Get-Content -Raw "$uiDir\brain-responsive-shell.tsx"
-$panelFrameSource = Get-Content -Raw "$uiDir\brain-panel-frame.tsx"
-$densitySource = Get-Content -Raw "$uiDir\brain-density-controls.tsx"
-$commandCenterSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-command-center.tsx"
-$tabsSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-mode-tabs.tsx"
-$paletteSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-command-palette.tsx"
-$statusBarSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-command-status-bar.tsx"
-$quickJumpSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-quick-jump-panel.tsx"
-$recommendationsSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-recommendations-panel.tsx"
-$healthSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-runtime-health-panel.tsx"
-$topologySource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-knowledge-topology-panel.tsx"
-$heatmapSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-semantic-heatmap-panel.tsx"
-$focusSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-focus-mode-panel.tsx"
-$replaySource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-replay-panel.tsx"
-$lineageSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-lineage-panel.tsx"
-$graphSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-graph-view.tsx"
-$pageSource = Get-Content -Raw "src\app\brain\page-client.tsx"
-$allSmokeSource = Get-Content -Raw "scripts\smoke-codexforge-all.ps1"
-$combinedUiSource = ($uiFiles | ForEach-Object { Get-Content -Raw $_ }) -join "`n"
-$combinedPolishSource = (($uiFiles + $componentFiles) | ForEach-Object { Get-Content -Raw $_ }) -join "`n"
+$indexSource = Get-Content -Raw -Encoding UTF8 "$uiDir\index.ts"
+$tokensSource = Get-Content -Raw -Encoding UTF8 "$uiDir\brain-ui-tokens.ts"
+$primitivesSource = Get-Content -Raw -Encoding UTF8 "$uiDir\brain-ui-primitives.tsx"
+$responsiveSource = Get-Content -Raw -Encoding UTF8 "$uiDir\brain-responsive-shell.tsx"
+$panelFrameSource = Get-Content -Raw -Encoding UTF8 "$uiDir\brain-panel-frame.tsx"
+$densitySource = Get-Content -Raw -Encoding UTF8 "$uiDir\brain-density-controls.tsx"
+$commandCenterSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-center.tsx"
+$tabsSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-mode-tabs.tsx"
+$paletteSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-palette.tsx"
+$statusBarSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-status-bar.tsx"
+$quickJumpSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-quick-jump-panel.tsx"
+$recommendationsSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-recommendations-panel.tsx"
+$healthSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-runtime-health-panel.tsx"
+$topologySource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-knowledge-topology-panel.tsx"
+$heatmapSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-semantic-heatmap-panel.tsx"
+$focusSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-focus-mode-panel.tsx"
+$replaySource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-replay-panel.tsx"
+$lineageSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-lineage-panel.tsx"
+$graphSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-graph-view.tsx"
+$pageSource = Get-Content -Raw -Encoding UTF8 "src\app\brain\page-client.tsx"
+$allSmokeSource = Get-Content -Raw -Encoding UTF8 "scripts\smoke-codexforge-all.ps1"
+$combinedUiSource = ($uiFiles | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_ }) -join "`n"
+$combinedPolishSource = (($uiFiles + $componentFiles) | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_ }) -join "`n"
 
 $requiredIndexExports = @(
   "BRAIN_UI_TOKENS",
@@ -156,11 +156,13 @@ foreach ($api in @(
   Assert-Contains $tokensSource $api "token export $api"
 }
 
-Assert-Contains $commandCenterSource "BrainResponsiveShell" "command center imports BrainResponsiveShell"
-Assert-Contains $commandCenterSource "<BrainResponsiveShell" "command center renders BrainResponsiveShell"
-Assert-Contains $commandCenterSource "data-codexforge-brain-command-center-polished" "command center polish marker"
-Assert-Contains $commandCenterSource "BrainDensityControls" "command center includes density controls"
-Assert-Contains ($commandCenterSource + $densitySource) "data-codexforge-brain-density-controls" "density controls marker reachable through import"
+$layoutCss = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-center.module.css"
+Assert-Contains $pageSource '<BrainCommandCenter source={source}' "route mounts command center"
+Assert-Contains $commandCenterSource 'className={styles.center}' "command center uses its responsive layout"
+Assert-Contains $commandCenterSource '<BrainModeTabs activeMode={activeMode}' "visible controls select the view"
+Assert-Contains $layoutCss 'min-width: 0' "children can shrink inside the grid"
+Assert-Contains $layoutCss 'flex-wrap: wrap' "toolbar and view controls can wrap"
+Assert-Contains $layoutCss 'repeat(auto-fit' "health readings reflow"
 
 foreach ($mode in @(
   "graph",
@@ -184,8 +186,9 @@ foreach ($mode in @(
 
 foreach ($marker in @(
   "data-codexforge-brain-mode-tabs",
-  "data-codexforge-brain-mode-tab",
-  "data-codexforge-brain-mode-tab-active"
+  "aria-pressed={activeMode === view.id}",
+  "onModeChange(view.id)",
+  'aria-label="Additional Brain views"'
 )) {
   Assert-Contains $tabsSource $marker "mode tab marker $marker"
 }
@@ -224,7 +227,6 @@ foreach ($marker in @(
   "data-codexforge-brain-command-center",
   "data-codexforge-brain-responsive-shell",
   "data-codexforge-brain-density-controls",
-  "data-codexforge-brain-command-center-polished",
   "data-codexforge-brain-command-palette",
   "data-codexforge-brain-command-status-bar",
   "data-codexforge-brain-command-readonly",
@@ -234,9 +236,8 @@ foreach ($marker in @(
   "data-codexforge-brain-recommendation-next-action",
   "data-codexforge-brain-approval-boundary",
   "data-codexforge-brain-runtime-health-panel",
-  "data-codexforge-brain-runtime-health-score",
-  "data-codexforge-brain-runtime-health-signal",
-  "data-codexforge-brain-runtime-health-next-action",
+  "Displayed links missing an endpoint",
+  "Duplicate IDs in this view",
   "data-codexforge-brain-knowledge-topology-panel",
   "data-codexforge-brain-topology-node",
   "data-codexforge-brain-topology-edge",
@@ -244,13 +245,12 @@ foreach ($marker in @(
   "data-codexforge-brain-semantic-heatmap-panel",
   "data-codexforge-brain-heatmap-cell",
   "data-codexforge-brain-focus-mode-panel",
-  "data-codexforge-brain-focus-summary",
-  "data-codexforge-brain-focus-next-drilldown",
+  "data-codexforge-brain-focus-inspector",
+  "<BrainDrilldownPanel",
   "data-codexforge-brain-replay-panel",
   "data-codexforge-brain-replay-frame",
   "data-codexforge-brain-lineage-panel",
   "data-codexforge-brain-lineage-node",
-  "data-codexforge-brain-graph-preserved",
   "data-codexforge-brain-graph-view",
   "data-codexforge-brain-graph-insight-panel"
 )) {

@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import {
   buildPredictiveContext,
-  summarizePredictiveContext,
 } from "@/lib/codexforge/brain/runtime";
 import type {
   CodexForgeBrainGraph,
@@ -33,13 +32,13 @@ export function BrainPredictionPanel({ graph, selectedNode }: BrainPredictionPan
         <div style={eyebrowStyle}>Predictive context</div>
         <h2 style={titleStyle}>Next context signals</h2>
       </div>
-      <div style={calloutStyle}>{summarizePredictiveContext(result)}</div>
+      <div style={calloutStyle}>Ranked suggestions from the current graph{selectedNode ? " and selected record" : ""}.</div>
       <div style={twoColumnStyle}>
         <List title="Likely next files" items={result.relevantFiles.map((signal) => signal.label)} />
         <List title="Related risks" items={result.risks.map((risk) => `${risk.label}: ${risk.nextSafeAction}`)} />
         <List title="Relevant concepts" items={result.relevantMemories.map((signal) => signal.label)} />
-        <List title="Task focus" items={[result.taskFocus.activeGoal, result.taskFocus.nextSafeAction]} />
-        <List title="Architecture retrieval" items={[`${result.architecturalConcepts.subsystem}: ${result.architecturalConcepts.relatedConcepts.join(", ") || "context available"}`]} />
+        <List title="Recorded tasks" items={graph.nodes.filter(node => node.kind === "task").map(labelForNode)} />
+        <List title="Recorded architecture" items={graph.nodes.filter(node => ["repo", "workflow", "tool"].includes(node.kind)).map(labelForNode)} />
       </div>
     </section>
   );

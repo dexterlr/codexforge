@@ -84,26 +84,19 @@ function normalCapabilityLabel(state: (typeof CODEXFORGE_PRIMARY_PRODUCT_AREAS)[
 
 const safeText: CSSProperties = {
   minWidth: 0,
-  overflowWrap: "normal",
-  wordBreak: "normal",
-};
-
-const safeBodyText: CSSProperties = {
-  minWidth: 0,
   overflowWrap: "anywhere",
-  wordBreak: "break-word",
 };
 
 const topbar: CSSProperties = {
   alignItems: "start",
-  border: "1px solid rgba(148,163,184,0.14)",
-  background: "linear-gradient(135deg, rgba(8,13,28,0.88), rgba(15,23,42,0.62))",
-  borderRadius: 8,
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface)",
+  borderRadius: "var(--shell-radius)",
   display: "grid",
   gap: 12,
   gridTemplateColumns: "minmax(0, 1fr) max-content",
   minWidth: 0,
-  padding: 12,
+  padding: "clamp(12px, 2vw, 16px)",
 };
 
 const copy: CSSProperties = {
@@ -121,31 +114,34 @@ const titleRow: CSSProperties = {
 };
 
 const title: CSSProperties = {
-  color: "#f8fafc",
-  fontSize: 24,
-  letterSpacing: 0,
-  lineHeight: 1.08,
+  color: "var(--shell-ink)",
+  fontSize: "clamp(1.25rem, 2vw, 1.55rem)",
+  fontWeight: 650,
+  letterSpacing: "-0.03em",
+  lineHeight: 1.16,
   margin: 0,
   ...safeText,
 };
 
 const subtitle: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 13,
-  lineHeight: 1.45,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-text-size)",
+  lineHeight: 1.5,
   margin: 0,
-  ...safeBodyText,
+  maxWidth: "70ch",
+  ...safeText,
 };
 
 const pill: CSSProperties = {
-  border: "1px solid rgba(45,212,191,0.2)",
-  background: "rgba(20,184,166,0.08)",
-  borderRadius: 8,
-  color: "#ccfbf1",
-  fontSize: 11,
-  fontWeight: 900,
-  lineHeight: 1.2,
-  padding: "5px 7px",
+  border: "1px solid var(--shell-active-edge)",
+  background: "var(--shell-active)",
+  borderRadius: 999,
+  color: "var(--shell-accent)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 600,
+  lineHeight: 1.3,
+  padding: "4px 9px",
+  ...safeText,
 };
 
 const actions: CSSProperties = {
@@ -157,24 +153,26 @@ const actions: CSSProperties = {
 };
 
 const routeDetails: CSSProperties = {
-  border: "1px solid rgba(148,163,184,0.14)",
-  background: "rgba(255,255,255,0.035)",
-  borderRadius: 8,
-  color: "#cbd5e1",
-  minWidth: 220,
-  padding: 8,
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface-raised)",
+  borderRadius: "var(--shell-radius)",
+  color: "var(--shell-ink)",
+  width: 220,
+  maxWidth: "100%",
 };
 
 const routeSummary: CSSProperties = {
   cursor: "pointer",
-  fontSize: 11,
-  fontWeight: 900,
-  lineHeight: 1.2,
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 600,
+  lineHeight: 1.4,
+  minHeight: "var(--shell-target-size)",
+  padding: "11px 12px",
 };
 
 const demotedChipsNotice: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 11,
-  lineHeight: 1.35,
-  ...safeBodyText,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
+  lineHeight: 1.4,
+  ...safeText,
 };

@@ -8,10 +8,10 @@ export default function JarvisWebsitesWorkspacePageClient() {
     <CodexForgeAppShell
       activePath="/jarvis-websites"
       workspaceLabel="Jarvis Static Website Creator"
+      focusMode
       contentMaxWidth="standard"
       showRightRail={false}
       showRightRailRouteGroups={false}
-      pageDensity="focus"
     >
       <WebsiteCreatorPanel />
     </CodexForgeAppShell>

@@ -3,24 +3,20 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import {
   buildAgentLineageView,
-  buildBrainReplayFixtureEvents,
-  buildBrainReplayFixtureGraph,
-  buildBrainReplayFixtureLineage,
   buildBrainRuntimeLineage,
   buildExecutionLineageView,
   buildMemoryLineageView,
   summarizeBrainRuntimeLineage,
-  type CodexForgeBrainLineageEdge,
   type CodexForgeBrainLineageGraph,
-  type CodexForgeBrainLineageNode,
   type CodexForgeBrainReplayBuildInput,
 } from "@/lib/codexforge/brain/runtime";
 import type { CodexForgeBrainGraph } from "@/lib/codexforge/brain/graph";
-import { buildAgentRuntimeFixturePlan } from "@/lib/codexforge/agents/runtime";
+import { buildRecordedBrainLineage, recordedNodeKind, recordedNodeLabel, recordedNodeSource, type BrainHistorySource } from "../runtime/replay/recorded-history";
 import { BrainLineageInspector } from "./brain-lineage-inspector";
 
 type BrainLineagePanelProps = {
   graph: CodexForgeBrainGraph;
+  source?: BrainHistorySource;
   lineageInput?: Omit<CodexForgeBrainReplayBuildInput, "graph">;
 };
 
@@ -29,21 +25,70 @@ type Selection =
   | { kind: "edge"; id: string }
   | null;
 
-export function BrainLineagePanel({ graph, lineageInput }: BrainLineagePanelProps) {
-  const effectiveInput = useMemo<CodexForgeBrainReplayBuildInput>(() => {
-    const events = lineageInput?.events ?? [];
-    if (events.length > 0) return { graph, ...lineageInput, events };
-    return {
-      graph: buildBrainReplayFixtureGraph(),
-      events: buildBrainReplayFixtureEvents(),
-      agentPlan: buildAgentRuntimeFixturePlan("high-risk-mutation"),
-    };
-  }, [graph, lineageInput]);
+export function BrainLineagePanel({ graph, source = "reviewed-graph", lineageInput }: BrainLineagePanelProps) {
+  return lineageInput?.events?.length || lineageInput?.agentPlan
+    ? <RuntimeLineage graph={graph} lineageInput={lineageInput} />
+    : <RecordedLineage graph={graph} source={source} />;
+}
 
-  const runtimeLineage = useMemo(() => {
-    const live = buildBrainRuntimeLineage(effectiveInput);
-    return live.nodes.length > 0 ? live : buildBrainReplayFixtureLineage();
-  }, [effectiveInput]);
+function RecordedLineage({ graph, source }: { graph: CodexForgeBrainGraph; source: BrainHistorySource }) {
+  const { nodesById, edges } = useMemo(() => buildRecordedBrainLineage(graph), [graph]);
+  const [selectedId, setSelectedId] = useState("");
+  const [edgeId, setEdgeId] = useState("");
+  const firstLinked = edges.length > 0 ? nodesById.get(edges[0].from) : undefined;
+  const selected = nodesById.get(selectedId) ?? firstLinked ?? graph.nodes[0];
+  const links = selected ? edges.filter(edge => edge.from === selected.id || edge.to === selected.id) : [];
+  const selectedEdge = links.find(edge => edge.id === edgeId);
+  const label = (id: string) => recordedNodeLabel(nodesById.get(id)!);
+  const projectMemory = source === "project-memory";
+  const sourceName = projectMemory ? "Project memory" : "Reviewed graph";
+  return (
+    <section data-codexforge-brain-lineage-panel aria-label={sourceName + " lineage"} style={panelStyle}>
+      <div><h2 style={titleStyle}>{projectMemory ? "Decision and outcome lineage" : "Reviewed graph lineage"}</h2>
+        <p>{projectMemory ? "Follow a decision to its earlier versions, replacements, and reported outcomes." : "Inspect the direction and source of saved graph connections."}</p>
+      </div>
+      {selected ? (
+        <>
+          <label style={listStyle}>
+            Explore a record
+            <select data-codexforge-brain-lineage-node style={selectStyle} value={selected.id}
+              onChange={event => { setSelectedId(event.target.value); setEdgeId(""); }}>
+              {graph.nodes.map(node => (
+                <option key={node.id} value={node.id}>{recordedNodeKind(node, source)} · {recordedNodeLabel(node)}</option>
+              ))}
+            </select>
+          </label>
+          <div style={layoutStyle}>
+            <div style={sectionsStyle}>
+              <strong>{links.length} recorded {links.length === 1 ? "connection" : "connections"}</strong>
+              {links.map(edge => {
+                const outgoing = edge.from === selected.id;
+                return (
+                  <button key={edge.id} type="button" style={edgeStyle} data-codexforge-brain-lineage-edge
+                    aria-pressed={edge.id === selectedEdge?.id} onClick={() => setEdgeId(edge.id)}>
+                    <strong>{edge.label || edge.kind}</strong>
+                    <span>{outgoing ? "To" : "From"} {label(outgoing ? edge.to : edge.from)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <BrainLineageInspector record={selectedEdge ? {
+              title: selectedEdge.label || selectedEdge.kind,
+              rows: [["From", label(selectedEdge.from)], ["To", label(selectedEdge.to)], ["Source", sourceName]],
+            } : {
+              title: recordedNodeLabel(selected),
+              rows: [["Type", recordedNodeKind(selected, source)], ["Source", recordedNodeSource(selected, source)]],
+            }} />
+          </div>
+        </>
+      ) : <p>No records in this source yet.</p>}
+    </section>
+  );
+}
+
+function RuntimeLineage({ graph, lineageInput }: BrainLineagePanelProps) {
+  const effectiveInput = useMemo<CodexForgeBrainReplayBuildInput>(() => ({ graph, semanticLinks: [], ...lineageInput }), [graph, lineageInput]);
+  const runtimeLineage = useMemo(() => buildBrainRuntimeLineage(effectiveInput), [effectiveInput]);
   const executionLineage = useMemo(() => buildExecutionLineageView(effectiveInput), [effectiveInput]);
   const memoryLineage = useMemo(() => buildMemoryLineageView(effectiveInput), [effectiveInput]);
   const agentLineage = useMemo(() => buildAgentLineageView(effectiveInput), [effectiveInput]);
@@ -134,6 +179,8 @@ function LineageSection({
 
 const panelStyle: CSSProperties = {
   display: "grid",
+  minWidth: 0,
+  overflowWrap: "anywhere",
   gap: 14,
   padding: 16,
   borderRadius: 8,
@@ -150,7 +197,7 @@ const headerStyle: CSSProperties = {
 
 const layoutStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) minmax(260px, 0.34fr)",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
   gap: 12,
   alignItems: "start",
 };
@@ -185,6 +232,11 @@ const topologyStyle: CSSProperties = {
 const listStyle: CSSProperties = {
   display: "grid",
   gap: 7,
+};
+
+const selectStyle: CSSProperties = {
+  background: "#142238", color: "#e2e8f0", border: "1px solid #53657c",
+  borderRadius: 6, padding: "8px 12px", font: "inherit", width: "100%", minWidth: 0,
 };
 
 const nodeStyle: CSSProperties = {

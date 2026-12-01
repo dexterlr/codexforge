@@ -1,42 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import type { CSSProperties } from "react";
+import { useCallback, useState, type CSSProperties } from "react";
 import { LocalProjectReader } from "@/lib/codexforge/local-project-reader/components";
 import { CodexForgeAppShell } from "@/lib/codexforge/navigation-shell";
-import { NormalProductFrame } from "@/lib/codexforge/normal-product";
-import type { CodexForgeFilesApiResponse } from "@/lib/codexforge/files/file-types";
+import { NormalProductFrame, type NormalProductWorkspaceContext } from "@/lib/codexforge/normal-product/components/NormalProductFrame";
 import type { ProjectReaderSnapshot } from "@/lib/codexforge/local-project-reader";
 
 type FilesPageClientProps = {
-  initialData: CodexForgeFilesApiResponse;
+  snapshot: ProjectReaderSnapshot | null;
+  workspace: NormalProductWorkspaceContext;
 };
 
-function toInitialSnapshot(initialData: CodexForgeFilesApiResponse): ProjectReaderSnapshot | null {
-  if (!initialData.files.length) return null;
-
-  return {
-    ok: true,
-    root: initialData.summary.root,
-    entries: initialData.files.map((file) => ({
-      path: file.path,
-      name: file.name,
-      type: "file" as const,
-      extension: file.extension,
-      lineCount: file.lineCount,
-      sizeLabel: "indexed",
-      binary: false,
-      generated: false,
-    })),
-    fileCount: initialData.files.length,
-    directoryCount: 0,
-    capped: initialData.summary.truncated,
-    maxResults: initialData.summary.maxFileCount,
-    safety: "Initial server context is read-only and bounded.",
-  };
-}
-
-export default function FilesPageClient({ initialData }: FilesPageClientProps) {
+export default function FilesPageClient({ snapshot, workspace }: FilesPageClientProps) {
+  const [selectedPath, setSelectedPath] = useState(workspace.selectedFile ?? "");
+  const selectPath = useCallback((file: string) => {
+    setSelectedPath(file);
+    const url = new URL(window.location.href);
+    if (file) url.searchParams.set("file", file);
+    else url.searchParams.delete("file");
+    window.history.replaceState(null, "", url);
+  }, []);
   return (
     <CodexForgeAppShell
       activePath="/files"
@@ -51,14 +35,10 @@ export default function FilesPageClient({ initialData }: FilesPageClientProps) {
     >
       <NormalProductFrame
         activePath="/files"
-        primaryAction={initialData.files.length
-          ? { label: "Prepare or review a patch preview", href: "/files#prepare-patch-review" }
+        primaryAction={snapshot
+          ? { label: "Prepare or review a patch preview", href: "#prepare-patch-review" }
           : { label: "Open Projects", href: "/video-projects" }}
-        workspace={{
-          root: initialData.summary.root,
-          fileCount: initialData.summary.totalFiles,
-          selectedFile: initialData.selectedFile?.path ?? null,
-        }}
+        workspace={{ ...workspace, selectedFile: selectedPath }}
         secondaryActions={[
           { label: "Review the patch lifecycle", href: "/patch-preview-workbench" },
           { label: "Run or review Validation", href: "/validation" },
@@ -66,10 +46,11 @@ export default function FilesPageClient({ initialData }: FilesPageClientProps) {
         ]}
       >
         <LocalProjectReader
-          initialSnapshot={toInitialSnapshot(initialData)}
-          initialSelectedPath={initialData.selectedFile?.path ?? undefined}
+          initialSnapshot={snapshot}
+          selectedPath={selectedPath}
+          onSelectPath={selectPath}
           unavailableReason={
-            initialData.files.length ? undefined : "Initial read-only files context returned no project files."
+            snapshot ? undefined : "Initial read-only files context returned no project files."
           }
         />
       </NormalProductFrame>

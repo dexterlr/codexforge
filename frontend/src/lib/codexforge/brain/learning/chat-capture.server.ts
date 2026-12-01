@@ -6,7 +6,7 @@ import path from "node:path";
 import { resolveJarvisCreatorRuntimeIdentity } from "../../jarvis-chat/jarvis-creator-runtime-identity.server";
 import { CODEXFORGE_PROJECT_ROOT } from "../../server-safe-paths";
 import { codexHistoryRevision } from "./codex-history.server";
-import { boundThreadId, readDevelopmentChatMemory } from "./development-chat.server";
+import { boundThreadId, captureLinkedChat } from "./development-chat.server";
 
 const workerKey = Symbol.for("codexforge.brain.linked-chat-capture.v1");
 const historyFiles = new Set(["thread_history_1.sqlite", "thread_history_1.sqlite-wal", "state_5.sqlite", "state_5.sqlite-wal"]);
@@ -66,7 +66,7 @@ export function startChatCapture(options: {
     if (!timer) timer = setTimeout(capture, options.standalone ? 0 : 100).unref();
   }
 
-  async function capture() {
+  function capture() {
     timer = undefined;
     running = true;
     try {
@@ -79,7 +79,7 @@ export function startChatCapture(options: {
         throw error;
       }
       refreshGuard(threadId);
-      if (!threadId) {
+      if (!threadId && !options.standalone) {
         watcher?.close();
         watcher = undefined;
         lastSaved = null;
@@ -98,10 +98,13 @@ export function startChatCapture(options: {
           // Filesystem notifications are optional; the interval also handles replaced databases.
         }
       }
+      if (!threadId) {
+        lastSaved = null;
+        return;
+      }
       const revision = codexHistoryRevision(home, threadId, CODEXFORGE_PROJECT_ROOT);
       if (revision === null || revision === lastSaved) return;
-      const feed = await readDevelopmentChatMemory();
-      if (feed.developmentChatStatus === "connected") {
+      if (captureLinkedChat(threadId).status === "connected") {
         options.onProgress?.(deletionGuard, true);
         lastSaved = revision;
       }
@@ -119,7 +122,7 @@ export function startChatCapture(options: {
   const poll = setInterval(schedule, 15_000);
   if (options.standalone) {
     // Keep this process alive across idle periods, missed notifications and binding changes.
-    void capture();
+    capture();
   } else {
     poll.unref();
     schedule();

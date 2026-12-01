@@ -4,13 +4,27 @@
   --background-elevated: rgba(255, 255, 255, 0.04);
   --background-elevated-strong: rgba(255, 255, 255, 0.08);
   --foreground: #f5f7fb;
-  --foreground-muted: rgba(245, 247, 251, 0.72);
+  --foreground-muted: #b7c9d6;
   --border: rgba(255, 255, 255, 0.12);
   --border-strong: rgba(255, 255, 255, 0.18);
   --accent: #6366f1;
   --accent-strong: #10b981;
   --danger: #ef4444;
   --shadow: 0 30px 100px rgba(0, 0, 0, 0.45);
+  --focus-ring: #a4f2e6;
+  --shell-surface: #0d1723;
+  --shell-surface-raised: #142231;
+  --shell-edge: #34495a;
+  --shell-ink: #edf8fb;
+  --shell-muted: var(--foreground-muted);
+  --shell-accent: #8de7dc;
+  --shell-active: #143035;
+  --shell-active-edge: #397575;
+  --shell-text-size: 0.9375rem;
+  --shell-meta-size: 0.8125rem;
+  --shell-target-size: 44px;
+  --shell-radius: 12px;
+  --shell-gap: clamp(0.75rem, 1.4vw, 1.125rem);
   --font-sans:
     var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI",
     Roboto, Helvetica, Arial, sans-serif;
@@ -47,6 +61,8 @@ body {
     linear-gradient(180deg, #070a12 0%, #050710 100%);
   color: var(--foreground);
   font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -71,11 +87,13 @@ svg {
   max-width: 100%;
 }
 
-input,
-button,
-textarea,
-select {
+:where(input, button, textarea, select) {
   font: inherit;
+}
+
+:where(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.22;
+  overflow-wrap: break-word;
 }
 
 button,
@@ -90,7 +108,7 @@ button {
 button:disabled,
 [aria-disabled="true"] {
   cursor: not-allowed;
-  opacity: 0.52;
+  opacity: 0.68;
 }
 
 textarea {
@@ -119,10 +137,43 @@ code {
   color: #ffffff;
 }
 
-:focus-visible {
-  outline: 2px solid rgba(99, 102, 241, 0.9) !important;
-  outline-offset: 2px !important;
-  border-radius: 8px;
+:where(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+[data-codexforge-skip-link] {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--shell-target-size);
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--shell-active-edge);
+  border-radius: var(--shell-radius);
+  background: var(--shell-surface-raised);
+  color: var(--shell-ink);
+  font-size: var(--shell-text-size);
+  font-weight: 700;
+}
+
+[data-codexforge-skip-link]:not(:focus) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 3px !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -149,5 +200,9 @@ code {
   a,
   summary {
     touch-action: manipulation;
+  }
+
+  :where(input, textarea, select) {
+    font-size: 1rem;
   }
 }

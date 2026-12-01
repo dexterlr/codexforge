@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { PrivateAlphaProviderAdapter } from "@/lib/codexforge/private-alpha/private-alpha-provider.server";
+import { prepareBrainChatTurn } from "@/lib/codexforge/chatgpt/brain-chat-router.server";
 import {
   createJarvisChatLifecycleAdapter,
   createJarvisChatLifecycleAdapterForTesting,
@@ -12,11 +13,13 @@ import {
 import { sanitizeJarvisChatTestSuffix } from "./jarvis-chat-policy";
 import { createJarvisChatService, type JarvisChatService } from "./jarvis-chat-service.server";
 
-const REGISTRY_KEY = Symbol.for("codexforge.jarvis-chat.runtime-registry.v1");
+// A process may retain the previous registry across Next HMR. A new symbol and
+// version prevent a pre-Brain production service from serving fresh requests.
+const REGISTRY_KEY = Symbol.for("codexforge.jarvis-chat.runtime-registry.v2");
 const MAXIMUM_RUNTIME_SERVICES = 16;
 
 type Registry = Readonly<{
-  version: 1;
+  version: 2;
   get(key: string): JarvisChatService | undefined;
   register(key: string, service: JarvisChatService): void;
   size(): number;
@@ -46,7 +49,7 @@ function registry(): Registry {
       descriptor.enumerable !== false ||
       descriptor.writable !== false ||
       !Object.isFrozen(cached) ||
-      cached.version !== 1 ||
+      cached.version !== 2 ||
       typeof cached.get !== "function" ||
       typeof cached.register !== "function" ||
       typeof cached.size !== "function" ||
@@ -58,7 +61,7 @@ function registry(): Registry {
   }
   const services = new Map<string, JarvisChatService>();
   const value = Object.freeze({
-    version: 1 as const,
+    version: 2 as const,
     get(key: string) {
       return services.get(key);
     },
@@ -130,10 +133,13 @@ export function getJarvisChatRuntimeService(): JarvisChatService {
           identity.testSuffix,
           DETERMINISTIC_TRANSPORT_TRAP
         ),
+        brainRouter: (input) =>
+          prepareBrainChatTurn({ ...input, localOnly: true }),
       })
     : createJarvisChatService({
         persistence: createJarvisChatPersistence(),
         lifecycle: createJarvisChatLifecycleAdapter(),
+        brainRouter: prepareBrainChatTurn,
       });
   cache.register(identity.key, service);
   return service;

@@ -11,10 +11,11 @@ export const metadata: Metadata = {
 export default async function WorkAssistantPage({
   searchParams,
 }: {
-  searchParams: Promise<{ conversation?: string | string[] }>;
+  searchParams: Promise<{ conversation?: string | string[]; email?: string | string[] }>;
 }) {
-  const { conversation } = await searchParams;
+  const { conversation, email } = await searchParams;
   const conversationId = Array.isArray(conversation) ? conversation[0] : conversation;
+  const emailView = email === "open" || email === "connected" || email === "failed" || email === "cancelled" ? email : undefined;
   return (
     <div className={styles.page}>
       <header className={styles.topbar}>
@@ -27,7 +28,7 @@ export default async function WorkAssistantPage({
           <Link href="/jarvis" className={styles.chatLink}>Jarvis chat</Link>
         </nav>
       </header>
-      <main className={styles.workspace}><WorkAssistant conversationId={conversationId ?? null} /></main>
+      <main className={styles.workspace}><WorkAssistant conversationId={conversationId ?? null} emailView={emailView} /></main>
     </div>
   );
 }

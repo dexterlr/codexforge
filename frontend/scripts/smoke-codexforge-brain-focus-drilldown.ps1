@@ -55,19 +55,19 @@ if (-not (Test-Path $runtimeDir)) { throw "[FAIL] Missing focus runtime director
 Write-Host "[PASS] focus runtime directory exists"
 foreach ($file in $runtimeFiles + $uiFiles) { Assert-FileExists $file }
 
-$runtimeIndex = Get-Content -Raw "$runtimeDir\index.ts"
-$mainRuntimeIndex = Get-Content -Raw "src\lib\codexforge\brain\runtime\index.ts"
-$engineSource = Get-Content -Raw "$runtimeDir\focus-engine.ts"
-$drilldownSource = Get-Content -Raw "$runtimeDir\drilldown-navigation.ts"
-$neighborhoodSource = Get-Content -Raw "$runtimeDir\focus-neighborhood.ts"
-$fixtureSource = Get-Content -Raw "$runtimeDir\focus-fixtures.ts"
-$commandSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-command-center.tsx"
-$tabsSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-mode-tabs.tsx"
-$typesSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-command-center-types.ts"
-$breadcrumbsSource = Get-Content -Raw "src\lib\codexforge\brain\components\brain-focus-breadcrumbs.tsx"
-$allSmokeSource = Get-Content -Raw "scripts\smoke-codexforge-all.ps1"
-$combinedRuntimeSource = ($runtimeFiles | ForEach-Object { Get-Content -Raw $_ }) -join "`n"
-$combinedUiSource = ($uiFiles | ForEach-Object { Get-Content -Raw $_ }) -join "`n"
+$runtimeIndex = Get-Content -Raw -Encoding UTF8 "$runtimeDir\index.ts"
+$mainRuntimeIndex = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\runtime\index.ts"
+$engineSource = Get-Content -Raw -Encoding UTF8 "$runtimeDir\focus-engine.ts"
+$drilldownSource = Get-Content -Raw -Encoding UTF8 "$runtimeDir\drilldown-navigation.ts"
+$neighborhoodSource = Get-Content -Raw -Encoding UTF8 "$runtimeDir\focus-neighborhood.ts"
+$fixtureSource = Get-Content -Raw -Encoding UTF8 "$runtimeDir\focus-fixtures.ts"
+$commandSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-center.tsx"
+$tabsSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-mode-tabs.tsx"
+$typesSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-command-center-types.ts"
+$breadcrumbsSource = Get-Content -Raw -Encoding UTF8 "src\lib\codexforge\brain\components\brain-focus-breadcrumbs.tsx"
+$allSmokeSource = Get-Content -Raw -Encoding UTF8 "scripts\smoke-codexforge-all.ps1"
+$combinedRuntimeSource = ($runtimeFiles | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_ }) -join "`n"
+$combinedUiSource = ($uiFiles | ForEach-Object { Get-Content -Raw -Encoding UTF8 $_ }) -join "`n"
 $combinedNewSource = "$combinedRuntimeSource`n$combinedUiSource"
 
 $requiredApis = @(
@@ -102,11 +102,11 @@ foreach ($api in $requiredApis) {
   Assert-Contains $mainRuntimeIndex $api "main runtime index exports $api"
 }
 
-Assert-Contains (Get-Content -Raw $uiFiles[0]) "export function BrainFocusModePanel" "BrainFocusModePanel export"
-Assert-Contains (Get-Content -Raw $uiFiles[1]) "export function BrainDrilldownPanel" "BrainDrilldownPanel export"
-Assert-Contains (Get-Content -Raw $uiFiles[2]) "export function BrainFocusBreadcrumbs" "BrainFocusBreadcrumbs export"
-Assert-Contains (Get-Content -Raw $uiFiles[3]) "export function BrainFocusInspector" "BrainFocusInspector export"
-Assert-Contains (Get-Content -Raw $uiFiles[4]) "export function BrainFocusLensCard" "BrainFocusLensCard export"
+Assert-Contains (Get-Content -Raw -Encoding UTF8 $uiFiles[0]) "export function BrainFocusModePanel" "BrainFocusModePanel export"
+Assert-Contains (Get-Content -Raw -Encoding UTF8 $uiFiles[1]) "export function BrainDrilldownPanel" "BrainDrilldownPanel export"
+Assert-Contains (Get-Content -Raw -Encoding UTF8 $uiFiles[2]) "export function BrainFocusBreadcrumbs" "BrainFocusBreadcrumbs export"
+Assert-Contains (Get-Content -Raw -Encoding UTF8 $uiFiles[3]) "export function BrainFocusInspector" "BrainFocusInspector export"
+Assert-Contains (Get-Content -Raw -Encoding UTF8 $uiFiles[4]) "export function BrainFocusLensCard" "BrainFocusLensCard export"
 
 Assert-Contains $commandSource "brain-focus-mode-panel" "command center imports BrainFocusModePanel"
 Assert-Contains $commandSource "brain-drilldown-panel" "command center imports BrainDrilldownPanel"
@@ -117,25 +117,13 @@ Assert-Contains $tabsSource "id: `"drilldown`"" "mode tabs include drilldown"
 Assert-Contains $typesSource '| "focus-mode"' "types include focus-mode"
 Assert-Contains $typesSource '| "drilldown"' "types include drilldown"
 
-$markers = @(
-  "data-codexforge-brain-focus-lens-card",
-  "data-codexforge-brain-focus-lens-kind",
-  "data-codexforge-brain-focus-lens-relevance",
-  "data-codexforge-brain-focus-lens-next-drilldown",
-  "data-codexforge-brain-focus-breadcrumbs",
-  "data-codexforge-brain-focus-inspector",
-  "data-codexforge-brain-focus-mode-panel",
-  "data-codexforge-brain-focus-summary",
-  "data-codexforge-brain-focus-neighborhood",
-  "data-codexforge-brain-focus-next-drilldown",
-  "data-codexforge-brain-focus-readonly",
-  "data-codexforge-brain-drilldown-panel",
-  "data-codexforge-brain-drilldown-path",
-  "data-codexforge-brain-drilldown-step",
-  "data-codexforge-brain-drilldown-related-surface",
-  "data-codexforge-brain-drilldown-readonly"
-)
-foreach ($marker in $markers) { Assert-Contains ($combinedNewSource + $commandSource) $marker "marker $marker" }
+$focusPanel = Get-Content -Raw -Encoding UTF8 $uiFiles[0]
+$drilldownPanel = Get-Content -Raw -Encoding UTF8 $uiFiles[1]
+Assert-Contains $focusPanel 'buildRecordedBrainLineage(graph)' "focus uses saved relationships"
+Assert-Contains $focusPanel 'onVisit={onSelectNode}' "focus follows a recorded neighbor"
+Assert-Contains $drilldownPanel 'aria-label="Explored path"' "visible path history"
+Assert-Contains $drilldownPanel 'edges.some(' "each drilldown step checks the current graph"
+Assert-Contains $drilldownPanel 'onClick={() => visit(node.id)}' "breadcrumbs support backtracking"
 
 Assert-Contains $fixtureSource "CODEXFORGE_BRAIN_FOCUS_FIXTURE_TS = 1767225600000" "fixture fixed timestamp constant"
 Assert-NotContains $fixtureSource "Date.now" "fixture Date.now absent"
@@ -174,8 +162,9 @@ foreach ($kind in @(
   Assert-Contains $neighborhoodSource $kind "focus neighborhood references $kind"
 }
 
-foreach ($needle in @("readOnly: true", "data-codexforge-brain-focus-readonly=`"true`"", "data-codexforge-brain-drilldown-readonly=`"true`"")) {
-  Assert-Contains $combinedNewSource $needle "focus UI/runtime is read-only: $needle"
+Assert-Contains $combinedRuntimeSource "readOnly: true" "focus runtime is read-only"
+foreach ($write in @("saveBrainGraph(", "appendEvent(", "localStorage.setItem(")) {
+  Assert-NotContains ($focusPanel + $drilldownPanel) $write "focus and drilldown avoid writes through $write"
 }
 
 Assert-NotContains $combinedNewSource "brain-graph" "legacy brain-graph import absent"

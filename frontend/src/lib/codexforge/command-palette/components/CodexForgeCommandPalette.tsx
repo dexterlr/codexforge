@@ -3,9 +3,7 @@
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildCodexForgeCommandGroups } from "../command-groups";
-import { buildCodexForgeCommandPaletteSummary, summarizeCodexForgeCommandPaletteSession } from "../command-palette-summary";
 import type { CodexForgeCommand, CodexForgeCommandRouteAvailability } from "../command-palette-types";
-import { buildCodexForgeCommands } from "../command-registry";
 import { searchCodexForgeCommands } from "../command-search";
 import { buildCodexForgeCommandSafetyReport } from "../command-safety";
 import { buildCodexForgeCommandShortcuts } from "../command-shortcuts";
@@ -30,13 +28,15 @@ export function CodexForgeCommandPalette({
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<typeof import("../command-catalog") | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const paletteRootRef = useRef<HTMLDivElement>(null);
   const paletteOpenRef = useRef(false);
   const returnFocusTargetRef = useRef<HTMLElement | null>(null);
   const fallbackFocusTargetRef = useRef<HTMLElement | null>(null);
   const commands = useMemo(
-    () => buildCodexForgeCommands({ routeAvailability, includeEducationalBlockedCommands: true }),
-    [routeAvailability]
+    () => catalog?.buildCodexForgeCommands({ routeAvailability, includeEducationalBlockedCommands: true }) ?? [],
+    [catalog, routeAvailability]
   );
   const trimmedQuery = query.trimStart();
   const developerSearch = trimmedQuery.toLowerCase().startsWith("dev:");
@@ -51,7 +51,10 @@ export function CodexForgeCommandPalette({
     return searchCodexForgeCommands(searchableCommands, effectiveQuery, developerSearch ? 60 : 12);
   }, [developerSearch, effectiveQuery, searchableCommands]);
   const rankedCommands = useMemo(() => results.map((result) => result.command), [results]);
-  const groups = useMemo(() => buildCodexForgeCommandGroups(rankedCommands), [rankedCommands]);
+  const groups = useMemo(
+    () => buildCodexForgeCommandGroups(rankedCommands, effectiveQuery.trim() ? "search" : "priority"),
+    [effectiveQuery, rankedCommands]
+  );
   const visibleCommands = useMemo(() => groups.flatMap((group) => group.commands), [groups]);
   const safetyReport = useMemo(
     () => buildCodexForgeCommandSafetyReport(searchableCommands),
@@ -59,10 +62,15 @@ export function CodexForgeCommandPalette({
   );
   const shortcuts = useMemo(() => buildCodexForgeCommandShortcuts(), []);
   const summary = useMemo(
-    () => buildCodexForgeCommandPaletteSummary(searchableCommands),
-    [searchableCommands]
+    () => catalog?.buildCodexForgeCommandPaletteSummary(searchableCommands),
+    [catalog, searchableCommands]
   );
   const selectedCommand = visibleCommands[selectedIndex];
+
+  const loadCatalog = useCallback(() => {
+    setLoadFailed(false);
+    void import("../command-catalog").then(setCatalog, () => setLoadFailed(true));
+  }, []);
 
   const openPalette = useCallback(() => {
     if (paletteOpenRef.current) return;
@@ -73,13 +81,27 @@ export function CodexForgeCommandPalette({
     ) ?? null;
     paletteOpenRef.current = true;
     setOpen(true);
-  }, []);
+    if (!catalog) loadCatalog();
+  }, [catalog, loadCatalog]);
 
   const closePalette = useCallback(() => {
     paletteOpenRef.current = false;
     setOpen(false);
     setQuery("");
+    setSelectedIndex(0);
     setCopiedLabel(null);
+  }, []);
+
+  const selectCommand = useCallback((command: CodexForgeCommand) => {
+    if (command.disabledReason) return;
+    if (command.copyPayload) {
+      void navigator.clipboard
+        ?.writeText(command.copyPayload)
+        .then(() => setCopiedLabel(command.label))
+        .catch(() => setCopiedLabel(null));
+    } else if (command.href) {
+      window.location.assign(command.href);
+    }
   }, []);
 
   useEffect(() => {
@@ -120,7 +142,7 @@ export function CodexForgeCommandPalette({
 
     window.addEventListener("keydown", onPaletteKeyDown);
     return () => window.removeEventListener("keydown", onPaletteKeyDown);
-  }, [open, selectedCommand, visibleCommands.length]);
+  }, [open, selectCommand, selectedCommand, visibleCommands.length]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -129,21 +151,6 @@ export function CodexForgeCommandPalette({
   useEffect(() => {
     if (selectedIndex >= visibleCommands.length) setSelectedIndex(0);
   }, [selectedIndex, visibleCommands.length]);
-
-  function selectCommand(command: CodexForgeCommand) {
-    if (command.disabledReason) return;
-    if (command.copyPayload) {
-      void navigator.clipboard
-        ?.writeText(command.copyPayload)
-        .then(() => setCopiedLabel(command.label))
-        .catch(() => setCopiedLabel(null));
-      return;
-    }
-    if (command.href) {
-      window.location.assign(command.href);
-      return;
-    }
-  }
 
   return (
     <div
@@ -162,7 +169,7 @@ export function CodexForgeCommandPalette({
             <div style={titleBlock}>
               <span style={eyebrow}>Global Command Palette</span>
               <h2 style={title}>Safe command discovery</h2>
-              <p style={summaryText}>{summarizeCodexForgeCommandPaletteSession(summary)}</p>
+              {catalog && summary && <p style={summaryText}>{catalog.summarizeCodexForgeCommandPaletteSession(summary)}</p>}
             </div>
             <button type="button" onClick={closePalette} style={closeButton} aria-label="Close Command Palette">
               Escape
@@ -177,7 +184,12 @@ export function CodexForgeCommandPalette({
             Search normal product areas. Type <strong>dev:</strong> to enter Developer Diagnostics search.
           </p>
           {copiedLabel ? <div role="status" aria-live="polite" style={copyNotice}>{copiedLabel} copied</div> : null}
-          <CommandPaletteSafetyPanel report={safetyReport} />
+          {!catalog && (loadFailed ? (
+            <div role="alert">
+              Commands could not be loaded. <button type="button" onClick={loadCatalog}>Try again</button>
+            </div>
+          ) : <p role="status">Loading commands…</p>)}
+          {catalog && <CommandPaletteSafetyPanel report={safetyReport} />}
           <div id="codexforge-command-palette-results" role="listbox" aria-label="Command palette results" style={list} data-codexforge-command-palette-list-key={buildCodexForgeCommandPaletteStableKey([query || "empty", String(visibleCommands.length)])}>
             {groups.length > 0 ? (
               groups.map((group) => (
@@ -188,9 +200,9 @@ export function CodexForgeCommandPalette({
                   onSelect={selectCommand}
                 />
               ))
-            ) : (
+            ) : catalog ? (
               <CommandPaletteEmptyState />
-            )}
+            ) : null}
           </div>
           <CommandPaletteFooter shortcuts={shortcuts} />
         </CommandPaletteOverlay>
@@ -218,42 +230,43 @@ const titleBlock: CSSProperties = {
 };
 
 const eyebrow: CSSProperties = {
-  color: "#5eead4",
-  fontSize: 11,
-  fontWeight: 950,
-  textTransform: "uppercase",
+  color: "var(--shell-accent)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 700,
 };
 
 const title: CSSProperties = {
-  fontSize: 20,
+  fontSize: "1.375rem",
+  lineHeight: 1.22,
   letterSpacing: 0,
   margin: 0,
   overflowWrap: "anywhere",
 };
 
 const summaryText: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 12,
-  lineHeight: 1.45,
+  color: "var(--shell-muted)",
+  fontSize: "0.875rem",
+  lineHeight: 1.5,
   margin: 0,
   overflowWrap: "anywhere",
 };
 
 const searchHelp: CSSProperties = {
-  color: "#94a3b8",
-  fontSize: 11,
-  lineHeight: 1.4,
+  color: "var(--shell-muted)",
+  fontSize: "0.875rem",
+  lineHeight: 1.5,
   margin: 0,
 };
 
 const closeButton: CSSProperties = {
-  border: "1px solid rgba(148,163,184,0.18)",
-  background: "rgba(15,23,42,0.75)",
-  borderRadius: 8,
-  color: "#cbd5e1",
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface-raised)",
+  borderRadius: "var(--shell-radius)",
+  color: "var(--shell-ink)",
   cursor: "pointer",
-  fontSize: 11,
-  fontWeight: 900,
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 700,
+  minHeight: "var(--shell-target-size)",
   padding: "8px 9px",
 };
 

@@ -25,6 +25,7 @@ import type {
   CreatorTopologyRepairEligibility,
 } from "../creator-types";
 import styles from "./WebsiteCreatorPanel.module.css";
+import { SavedCreatorProjects } from "./SavedCreatorProjects";
 
 const JOURNEY_STAGES = [
   ["Describe", ["draft"]],
@@ -846,6 +847,8 @@ export function WebsiteCreatorPanel({
   const displayedRevisionBrief = project?.status === "ready"
     ? revisionBrief
     : latestRevisionRequest?.revisionBrief ?? revisionBrief;
+  const hasUnsavedRevisionBrief =
+    Boolean(revisionBrief) && revisionBrief.trim() !== latestRevisionRequest?.revisionBrief;
   const revisionRequestReason = operationBusy
     ? "Revision preparation is unavailable while the current creator operation finishes."
     : recoveryOwnershipReason
@@ -883,16 +886,15 @@ export function WebsiteCreatorPanel({
     >
       <header className={styles.hero}>
         <div>
-          <p className={styles.eyebrow}>Jarvis creator · local static output</p>
           {embedded ? (
             <h2 id={surfaceTitleId}>Continue this Website Creator project</h2>
           ) : (
-            <h1 id={surfaceTitleId}>Static Website/Browser App v0</h1>
+            <h1 id={surfaceTitleId}>Website Creator</h1>
           )}
           <p className={styles.heroSummary}>
             {embedded
-              ? "The reviewed Jarvis brief prepared this exact plan. Approval, generation, validation, preview, revision, repair, and export remain separate actions you control here."
-              : "Describe one small static site or browser app, review the exact bounded plan, then approve and execute one local generation attempt when you choose."}
+              ? "Review the plan from your Jarvis brief. You decide when to generate, preview and export the files."
+              : "Describe a static website or browser app. You can review the plan before approving a local build."}
           </p>
         </div>
         <div className={styles.heroActions}>
@@ -922,57 +924,41 @@ export function WebsiteCreatorPanel({
         </div>
       </header>
 
-      <section className={styles.boundaryCard} aria-labelledby="creator-boundary-title">
-        <div>
-          <p className={styles.eyebrow}>Exact execution envelope</p>
-          <h2 id="creator-boundary-title">Local, bounded, and manually gated</h2>
-        </div>
-        <dl className={styles.factGrid}>
-          <div><dt>Provider</dt><dd>{CREATOR_MODEL_ENVELOPE.providerKey} ({CREATOR_MODEL_ENVELOPE.providerLabel})</dd></div>
-          <div><dt>Model</dt><dd>{CREATOR_MODEL_ENVELOPE.modelKey} / {CREATOR_MODEL_ENVELOPE.runtimeModel}</dd></div>
-          <div><dt>Data boundary</dt><dd>{CREATOR_MODEL_ENVELOPE.providerLocality}</dd></div>
-          <div><dt>Output limit</dt><dd>{CREATOR_MODEL_ENVELOPE.maximumOutputTokens} tokens</dd></div>
-          <div><dt>Provider charge</dt><dd>USD {CREATOR_MODEL_ENVELOPE.estimatedProviderTokenChargeUsd}; local resources {CREATOR_MODEL_ENVELOPE.localResourceCost}</dd></div>
-          <div><dt>Fallback / retry / substitution</dt><dd>{CREATOR_MODEL_ENVELOPE.fallback} / {CREATOR_MODEL_ENVELOPE.retry} / {CREATOR_MODEL_ENVELOPE.substitution}</dd></div>
-          <div><dt>Files</dt><dd>1–{CREATOR_FILE_POLICY.maximumFileCount}</dd></div>
-          <div><dt>Bundle bytes</dt><dd>{CREATOR_FILE_POLICY.maximumAggregateBytes.toLocaleString()}</dd></div>
-          <div><dt>Each file</dt><dd>{CREATOR_FILE_POLICY.maximumIndividualFileBytes.toLocaleString()} bytes</dd></div>
-          <div><dt>Entrypoint</dt><dd>index.html</dd></div>
-        </dl>
-        <div className={styles.capabilityGrid}>
-          <div>
-            <h3>It can build</h3>
-            <p>Bounded static HTML, CSS, client-side JavaScript, JSON, safe SVG, Markdown, and text.</p>
-          </div>
-          <div>
-            <h3>It cannot build</h3>
-            <p>Backends, databases, deployment, package-installed frameworks, native apps, games, or video.</p>
-          </div>
-        </div>
-      </section>
+      {!embedded && (
+        <SavedCreatorProjects
+          currentId={project?.identity.projectId}
+          busy={operationBusy}
+          labels={STATUS_LABELS}
+          hasDraft={project ? hasUnsavedRevisionBrief : Boolean(projectTitle || description)}
+        />
+      )}
 
-      <nav className={styles.stageNav} aria-label="Creator lifecycle stages">
-        <ol>
-          {JOURNEY_STAGES.map(([label, states], index) => {
-            const active = (states as readonly string[]).includes(currentStatus);
-            return (
-              <li key={label} data-active={active ? "true" : "false"} aria-current={active ? "step" : undefined}>
-                <span aria-hidden="true">{index + 1}</span>
-                <strong>{label}</strong>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
+      {project && (
+        <nav className={styles.stageNav} aria-label="Creator lifecycle stages">
+          <ol>
+            {JOURNEY_STAGES.map(([label, states], index) => {
+              const active = (states as readonly string[]).includes(currentStatus);
+              return (
+                <li key={label} data-active={active ? "true" : "false"} aria-current={active ? "step" : undefined}>
+                  <span aria-hidden="true">{index + 1}</span>
+                  <strong>{label}</strong>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      )}
 
-      <div className={styles.statusBar} role="status" aria-live="polite" aria-atomic="true">
-        <strong>{stopBusy ? "Recording the exact generation stop request" : busy ? busyLabel : project ? STATUS_LABELS[project.status] : "Describe a project"}</strong>
-        <span>
-          {project
-            ? `Project ${project.identity.projectId} · state revision ${project.stateRevision} · artifact revision ${currentArtifactRevision ?? "none"}`
-            : "No files, approval, execution, preview, or export exist yet."}
-        </span>
-      </div>
+      {(project || operationBusy) && (
+        <div className={styles.statusBar} role="status" aria-live="polite" aria-atomic="true">
+          <strong>{stopBusy ? "Recording the exact generation stop request" : busy ? busyLabel : project ? STATUS_LABELS[project.status] : "Describe a project"}</strong>
+          <span>
+            {project
+              ? `Project ${project.identity.projectId} · state revision ${project.stateRevision} · artifact revision ${currentArtifactRevision ?? "none"}`
+              : "No files, approval, execution, preview, or export exist yet."}
+          </span>
+        </div>
+      )}
       {error ? <p className={styles.errorNotice} role="alert">{error}</p> : null}
       {recoveryAction ? (
         <section className={styles.recoveryBar} aria-label="Interrupted creator recovery">
@@ -997,7 +983,7 @@ export function WebsiteCreatorPanel({
 
       <section className={styles.section} aria-labelledby="describe-title">
         <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Describe</p><h2 id="describe-title">Plain-language request</h2></div>
+          <h2 id="describe-title">Project brief</h2>
           <span className={styles.statePill}>{project ? "Recorded" : "Required"}</span>
         </div>
         <form className={styles.form} onSubmit={submitDescription}>
@@ -1011,7 +997,7 @@ export function WebsiteCreatorPanel({
             disabled={operationBusy || Boolean(project)}
             required
           />
-          <p id={titleDisabledReasonId} className={styles.actionReason}>{titleDisabledReason}</p>
+          {(operationBusy || project) && <p id={titleDisabledReasonId} className={styles.actionReason}>{titleDisabledReason}</p>}
           <label htmlFor={descriptionId}>What should the static site or browser app do?</label>
           <textarea
             id={descriptionId}
@@ -1023,7 +1009,7 @@ export function WebsiteCreatorPanel({
             disabled={operationBusy || Boolean(project)}
             required
           />
-          <p id={descriptionDisabledReasonId} className={styles.actionReason}>{descriptionDisabledReason}</p>
+          {(operationBusy || project) && <p id={descriptionDisabledReasonId} className={styles.actionReason}>{descriptionDisabledReason}</p>}
           <p className={styles.fieldHint}>Do not include credentials, secrets, environment values, deployment instructions, or backend requirements.</p>
           <button
             className={styles.primaryButton}
@@ -1037,438 +1023,468 @@ export function WebsiteCreatorPanel({
         </form>
       </section>
 
-      <section className={styles.section} aria-labelledby="plan-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Review plan</p><h2 id="plan-title">Exact bounded creation plan</h2></div>
-          <span className={styles.statePill}>{project?.plan ? "Prepared" : "Unavailable"}</span>
+      <details className={styles.boundaryCard}>
+        <summary className={styles.savedSummary}>Model, file limits and supported formats</summary>
+        <dl className={styles.factGrid}>
+          <div><dt>Provider</dt><dd>{CREATOR_MODEL_ENVELOPE.providerKey} ({CREATOR_MODEL_ENVELOPE.providerLabel})</dd></div>
+          <div><dt>Model</dt><dd>{CREATOR_MODEL_ENVELOPE.modelKey} / {CREATOR_MODEL_ENVELOPE.runtimeModel}</dd></div>
+          <div><dt>Data boundary</dt><dd>{CREATOR_MODEL_ENVELOPE.providerLocality}</dd></div>
+          <div><dt>Output limit</dt><dd>{CREATOR_MODEL_ENVELOPE.maximumOutputTokens} tokens</dd></div>
+          <div><dt>Provider charge</dt><dd>USD {CREATOR_MODEL_ENVELOPE.estimatedProviderTokenChargeUsd}; local resources {CREATOR_MODEL_ENVELOPE.localResourceCost}</dd></div>
+          <div><dt>Fallback / retry / substitution</dt><dd>{CREATOR_MODEL_ENVELOPE.fallback} / {CREATOR_MODEL_ENVELOPE.retry} / {CREATOR_MODEL_ENVELOPE.substitution}</dd></div>
+          <div><dt>Files</dt><dd>1–{CREATOR_FILE_POLICY.maximumFileCount}</dd></div>
+          <div><dt>Bundle bytes</dt><dd>{CREATOR_FILE_POLICY.maximumAggregateBytes.toLocaleString()}</dd></div>
+          <div><dt>Each file</dt><dd>{CREATOR_FILE_POLICY.maximumIndividualFileBytes.toLocaleString()} bytes</dd></div>
+          <div><dt>Entrypoint</dt><dd>index.html</dd></div>
+        </dl>
+        <div className={styles.capabilityGrid}>
+          <div>
+            <h3>It can build</h3>
+            <p>Bounded static HTML, CSS, client-side JavaScript, JSON, safe SVG, Markdown, and text.</p>
+          </div>
+          <div>
+            <h3>It cannot build</h3>
+            <p>Backends, databases, deployment, package-installed frameworks, native apps, games, or video.</p>
+          </div>
         </div>
-        {project?.plan ? (
-          <>
-            {latestRevisionRequest ? (
+      </details>
+
+      {project && (
+        <>
+          <section className={styles.section} aria-labelledby="plan-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Review plan</p><h2 id="plan-title">Exact bounded creation plan</h2></div>
+              <span className={styles.statePill}>{project?.plan ? "Prepared" : "Unavailable"}</span>
+            </div>
+            {project?.plan ? (
               <>
-                <h3>Latest immutable revision plan</h3>
+                {latestRevisionRequest ? (
+                  <>
+                    <h3>Latest immutable revision plan</h3>
+                    <dl className={styles.detailList}>
+                      <div><dt>Revision number</dt><dd>{latestRevisionRequest.revisionNumber}</dd></div>
+                      <div><dt>Source artifact revision</dt><dd>{latestRevisionRequest.sourceArtifactRevision}</dd></div>
+                      <div><dt>Target artifact revision</dt><dd>{latestRevisionRequest.targetArtifactRevision}</dd></div>
+                      <div><dt>Source manifest digest</dt><dd>{latestRevisionRequest.sourceManifestDigest}</dd></div>
+                      <div><dt>Source aggregate digest</dt><dd>{latestRevisionRequest.sourceAggregateDigest}</dd></div>
+                      <div><dt>Source validation digest</dt><dd>{latestRevisionRequest.sourceValidationDigest}</dd></div>
+                      <div><dt>Revision brief</dt><dd>{latestRevisionRequest.revisionBrief}</dd></div>
+                      <div><dt>Revision brief digest</dt><dd>{latestRevisionRequest.revisionBriefDigest}</dd></div>
+                      <div><dt>Revision plan digest</dt><dd>{latestRevisionRequest.planDigest}</dd></div>
+                      <div><dt>Provider / model</dt><dd>{project.plan.modelEnvelope.providerKey} / {project.plan.modelEnvelope.modelKey}</dd></div>
+                      <div><dt>Cost boundary</dt><dd>USD {project.plan.modelEnvelope.estimatedProviderTokenChargeUsd}; local resources {project.plan.modelEnvelope.localResourceCost}</dd></div>
+                      <div><dt>Retry / fallback / substitution</dt><dd>{project.plan.modelEnvelope.retry} / {project.plan.modelEnvelope.fallback} / {project.plan.modelEnvelope.substitution}</dd></div>
+                    </dl>
+                  </>
+                ) : null}
+                <h3>{latestRevisionRequest ? "Original creation plan" : "Creation plan"}</h3>
                 <dl className={styles.detailList}>
-                  <div><dt>Revision number</dt><dd>{latestRevisionRequest.revisionNumber}</dd></div>
-                  <div><dt>Source artifact revision</dt><dd>{latestRevisionRequest.sourceArtifactRevision}</dd></div>
-                  <div><dt>Target artifact revision</dt><dd>{latestRevisionRequest.targetArtifactRevision}</dd></div>
-                  <div><dt>Source manifest digest</dt><dd>{latestRevisionRequest.sourceManifestDigest}</dd></div>
-                  <div><dt>Source aggregate digest</dt><dd>{latestRevisionRequest.sourceAggregateDigest}</dd></div>
-                  <div><dt>Source validation digest</dt><dd>{latestRevisionRequest.sourceValidationDigest}</dd></div>
-                  <div><dt>Revision brief</dt><dd>{latestRevisionRequest.revisionBrief}</dd></div>
-                  <div><dt>Revision brief digest</dt><dd>{latestRevisionRequest.revisionBriefDigest}</dd></div>
-                  <div><dt>Revision plan digest</dt><dd>{latestRevisionRequest.planDigest}</dd></div>
-                  <div><dt>Provider / model</dt><dd>{project.plan.modelEnvelope.providerKey} / {project.plan.modelEnvelope.modelKey}</dd></div>
-                  <div><dt>Cost boundary</dt><dd>USD {project.plan.modelEnvelope.estimatedProviderTokenChargeUsd}; local resources {project.plan.modelEnvelope.localResourceCost}</dd></div>
-                  <div><dt>Retry / fallback / substitution</dt><dd>{project.plan.modelEnvelope.retry} / {project.plan.modelEnvelope.fallback} / {project.plan.modelEnvelope.substitution}</dd></div>
+                  <div><dt>Plan digest</dt><dd>{project.plan.planDigest}</dd></div>
+                  <div><dt>Contract</dt><dd>{project.plan.contractVersion}</dd></div>
+                  <div><dt>Destination</dt><dd>{project.plan.destinationBoundary}</dd></div>
+                  <div><dt>Path limit</dt><dd>{project.plan.filePolicy.maximumRelativePathLength} ASCII characters, {project.plan.filePolicy.maximumDirectoryDepth} directories</dd></div>
+                  <div><dt>Allowed types</dt><dd>.html, .css, .js, .json, .svg, .md, .txt</dd></div>
+                </dl>
+                <ol className={styles.planSteps}>{project.plan.orderedSteps.map((step) => <li key={step}>{step}</li>)}</ol>
+              </>
+            ) : (
+              <p className={styles.emptyState}>Submit a description to prepare a server-owned plan. No provider run exists yet.</p>
+            )}
+            <div className={styles.actionGrid}>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_plan_approval"}
+                  aria-describedby={planApprovalReasonId}
+                  onClick={() => performAction("approve-plan", "Approving the exact creator plan without executing generation")}
+                >
+                  Approve exact plan
+                </button>
+                <p id={planApprovalReasonId} className={styles.actionReason}>
+                  {ordinaryActionReason("awaiting_plan_approval", "Plan approval is unavailable while the current creator operation finishes.")}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className={styles.section} aria-labelledby="approval-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Approval and execution</p><h2 id="approval-title">Two separate manual actions</h2></div>
+              <span className={styles.statePill}>{project?.approvalPacket?.status ?? "Unavailable"}</span>
+            </div>
+            {project?.approvalPacket ? (
+              <dl className={styles.detailList}>
+                <div><dt>Purpose</dt><dd>{project.approvalPacket.purpose}</dd></div>
+                <div><dt>Source run</dt><dd>{project.approvalPacket.privateAlphaRunId}</dd></div>
+                <div><dt>Approval scope</dt><dd>{project.approvalPacket.approvalScopeHash}</dd></div>
+                <div><dt>Target artifact revision</dt><dd>{project.approvalPacket.targetArtifactRevision}</dd></div>
+                <div><dt>Approved destination</dt><dd>{project.approvalPacket.destinationBoundary}</dd></div>
+                <div><dt>Provider / model</dt><dd>ollama-local · gpt-oss:20b</dd></div>
+              </dl>
+            ) : <p className={styles.emptyState}>Approval is unavailable until the exact plan and local run are bound.</p>}
+            <div className={styles.actionGrid}>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_generation_approval"}
+                  aria-describedby={approvalReasonId}
+                  onClick={() => performAction("approve-generation", "Recording the exact manual generation approval")}
+                >Approve exact generation</button>
+                <p id={approvalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_generation_approval")}</p>
+              </div>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "approved"}
+                  aria-describedby={executionReasonId}
+                  onClick={() => performAction("execute-generation", "Generating and validating one exact local attempt")}
+                >Execute once</button>
+                <p id={executionReasonId} className={styles.actionReason}>{ordinaryActionReason("approved", "The one explicit action is still in progress.")}</p>
+              </div>
+              <div>
+                <button
+                  className={styles.dangerButton}
+                  type="button"
+                  disabled={
+                    stopBusy ||
+                    (busy && pendingExecutionAction === null) ||
+                    (pendingExecutionAction === null &&
+                      project?.status !== "generating" &&
+                      project?.status !== "revising" &&
+                      project?.status !== "repairing")
+                  }
+                  aria-describedby={generationStopReasonId}
+                  onClick={() => void stopActiveGeneration()}
+                >
+                  Stop generation
+                </button>
+                <p id={generationStopReasonId} className={styles.actionReason}>
+                  {stopBusy
+                    ? "The exact stop request is being recorded. Another Stop is unavailable until this request finishes."
+                    : pendingExecutionAction
+                      ? `Available while the ${pendingExecutionAction.replaceAll("-", " ")} request is pending. Stop first refreshes the exact durable state, then prevents late output from being admitted; it may not terminate the provider request itself.`
+                      : busy
+                        ? "Stop is unavailable because the current creator operation is not a provider execution request."
+                        : project?.status === "generating" || project?.status === "revising" || project?.status === "repairing"
+                          ? "Available while initial, revision, or repair generation is active. Stop prevents late output from being admitted; it may not terminate the provider request itself."
+                          : "Stop is available only while initial, revision, or repair generation is active."}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section className={styles.section} aria-labelledby="validation-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Validation and files</p><h2 id="validation-title">Ten deterministic gates</h2></div>
+              <span className={styles.statePill}>{project?.validation ? (project.validation.valid ? "Passed" : "Blocked") : "Unavailable"}</span>
+            </div>
+            <p className={styles.policyCopy}>Schema → limits → paths → content safety → entrypoint → local references → HTML structure → accessibility → preview readiness → manifest and hashes.</p>
+            {project?.validation ? (
+              <>
+                <dl className={styles.detailList}>
+                  <div><dt>Issue digest</dt><dd>{project.validation.issueDigest}</dd></div>
+                  <div><dt>Bundle digest</dt><dd>{project.validation.bundleDigest ?? "No valid bundle digest"}</dd></div>
+                  <div><dt>Stages completed</dt><dd>{project.validation.stagesCompleted.join(", ")}</dd></div>
+                </dl>
+                {project.validation.issues.length ? (
+                  <ul className={styles.issueList}>{project.validation.issues.map((issue, index) => (
+                    <li key={`${issue.code}-${issue.filePath ?? "bundle"}-${index}`}>
+                      <strong>{issue.code}</strong><span>{issue.severity} · {issue.filePath ?? "bundle"}</span><p>{issue.message}</p><p>Repair context: {issue.suggestedRepairContext}</p>
+                    </li>
+                  ))}</ul>
+                ) : <p className={styles.successNotice}>No blocking issues or warnings were reported.</p>}
+              </>
+            ) : <p className={styles.emptyState}>Files and validation findings are unavailable until explicit execution returns output.</p>}
+
+            {project?.artifactProposal ? (
+              <div className={styles.fileList} aria-label="Generated file inventory">
+                {project.artifactProposal.files.map((file) => (
+                  <details key={file.path}>
+                    <summary><strong>{file.path}</strong><span>{file.mediaType} · {new TextEncoder().encode(file.content).length.toLocaleString()} bytes</span></summary>
+                    <pre tabIndex={0}>{file.content}</pre>
+                  </details>
+                ))}
+              </div>
+            ) : <p className={styles.emptyState}>No generated file proposal is available to inspect.</p>}
+          </section>
+
+          <section className={styles.section} aria-labelledby="topology-repair-title">
+            <div className={styles.sectionHeader}>
+              <div>
+                <p className={styles.eyebrow}>Server-owned document boundary</p>
+                <h2 id="topology-repair-title">Deterministic topology repair</h2>
+              </div>
+              <span className={styles.statePill}>
+                {publishedDocumentTopology
+                  ? "Published · server-owned"
+                  : project?.topologyRepair?.status === "completed"
+                  ? "Completed · 0 provider requests"
+                  : project?.topologyRepair?.status === "pending"
+                    ? "Pending · 0 provider requests"
+                    : topologyEligibilityLoading
+                      ? "Verifying"
+                      : topologyEligibility?.eligible
+                        ? "Eligible"
+                        : "Unavailable"}
+              </span>
+            </div>
+            <p className={styles.policyCopy}>
+              CodexForge, not generated output, owns the one HTML document shell,
+              exact viewport, main landmark, and primary heading placement. This
+              action is offered only when the exact retained response has one
+              unambiguous topology-only rejection; it never contacts a provider.
+            </p>
+            {publishedDocumentTopology ? (
+              <>
+                <h3>Published document construction provenance</h3>
+                <dl className={styles.detailList}>
+                  <div><dt>Canonicalizer</dt><dd>{publishedDocumentTopology.canonicalizerVersion}</dd></div>
+                  <div><dt>Source response contract</dt><dd>{publishedDocumentTopology.sourceResponseContractVersion}</dd></div>
+                  <div><dt>Published response contract</dt><dd>{publishedDocumentTopology.responseContractVersion}</dd></div>
+                  <div><dt>Input digest</dt><dd>{publishedDocumentTopology.inputDigest}</dd></div>
+                  <div><dt>Output HTML SHA-256</dt><dd>{publishedDocumentTopology.outputHtmlSha256}</dd></div>
+                  <div><dt>Output bundle digest</dt><dd>{publishedDocumentTopology.outputBundleDigest}</dd></div>
+                  <div><dt>Transformation digest</dt><dd>{publishedDocumentTopology.transformationDigest}</dd></div>
+                  <div><dt>Ordered operations</dt><dd>{publishedDocumentTopology.orderedOperations.join(" → ")}</dd></div>
                 </dl>
               </>
             ) : null}
-            <h3>{latestRevisionRequest ? "Original creation plan" : "Creation plan"}</h3>
-            <dl className={styles.detailList}>
-              <div><dt>Plan digest</dt><dd>{project.plan.planDigest}</dd></div>
-              <div><dt>Contract</dt><dd>{project.plan.contractVersion}</dd></div>
-              <div><dt>Destination</dt><dd>{project.plan.destinationBoundary}</dd></div>
-              <div><dt>Path limit</dt><dd>{project.plan.filePolicy.maximumRelativePathLength} ASCII characters, {project.plan.filePolicy.maximumDirectoryDepth} directories</dd></div>
-              <div><dt>Allowed types</dt><dd>.html, .css, .js, .json, .svg, .md, .txt</dd></div>
-            </dl>
-            <ol className={styles.planSteps}>{project.plan.orderedSteps.map((step) => <li key={step}>{step}</li>)}</ol>
-          </>
-        ) : (
-          <p className={styles.emptyState}>Submit a description to prepare a server-owned plan. No provider run exists yet.</p>
-        )}
-        <div className={styles.actionGrid}>
-          <div>
+            {project?.topologyRepair ? (
+              <dl className={styles.detailList}>
+                <div><dt>Source state revision</dt><dd>{project.topologyRepair.sourceStateRevision}</dd></div>
+                <div><dt>Source run</dt><dd>{project.topologyRepair.sourceRunId}</dd></div>
+                <div><dt>Source response SHA-256</dt><dd>{project.topologyRepair.sourceOutputSha256}</dd></div>
+                <div><dt>Transformation digest</dt><dd>{project.topologyRepair.transformationDigest}</dd></div>
+                <div><dt>Provider requests</dt><dd>{project.topologyRepair.providerRequests}</dd></div>
+                <div><dt>Operator authorized</dt><dd>{project.topologyRepair.operatorAuthorized ? "Yes" : "No"}</dd></div>
+                <div><dt>Automatic repair</dt><dd>{project.topologyRepair.automaticRepair ? "Yes" : "No"}</dd></div>
+                <div><dt>Completed</dt><dd>{project.topologyRepair.completedAt ?? "Pending exact publication"}</dd></div>
+              </dl>
+            ) : null}
             <button
               className={styles.primaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_plan_approval"}
-              aria-describedby={planApprovalReasonId}
-              onClick={() => performAction("approve-plan", "Approving the exact creator plan without executing generation")}
-            >
-              Approve exact plan
-            </button>
-            <p id={planApprovalReasonId} className={styles.actionReason}>
-              {ordinaryActionReason("awaiting_plan_approval", "Plan approval is unavailable while the current creator operation finishes.")}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section className={styles.section} aria-labelledby="approval-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Approval and execution</p><h2 id="approval-title">Two separate manual actions</h2></div>
-          <span className={styles.statePill}>{project?.approvalPacket?.status ?? "Unavailable"}</span>
-        </div>
-        {project?.approvalPacket ? (
-          <dl className={styles.detailList}>
-            <div><dt>Purpose</dt><dd>{project.approvalPacket.purpose}</dd></div>
-            <div><dt>Source run</dt><dd>{project.approvalPacket.privateAlphaRunId}</dd></div>
-            <div><dt>Approval scope</dt><dd>{project.approvalPacket.approvalScopeHash}</dd></div>
-            <div><dt>Target artifact revision</dt><dd>{project.approvalPacket.targetArtifactRevision}</dd></div>
-            <div><dt>Approved destination</dt><dd>{project.approvalPacket.destinationBoundary}</dd></div>
-            <div><dt>Provider / model</dt><dd>ollama-local · gpt-oss:20b</dd></div>
-          </dl>
-        ) : <p className={styles.emptyState}>Approval is unavailable until the exact plan and local run are bound.</p>}
-        <div className={styles.actionGrid}>
-          <div>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_generation_approval"}
-              aria-describedby={approvalReasonId}
-              onClick={() => performAction("approve-generation", "Recording the exact manual generation approval")}
-            >Approve exact generation</button>
-            <p id={approvalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_generation_approval")}</p>
-          </div>
-          <div>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "approved"}
-              aria-describedby={executionReasonId}
-              onClick={() => performAction("execute-generation", "Generating and validating one exact local attempt")}
-            >Execute once</button>
-            <p id={executionReasonId} className={styles.actionReason}>{ordinaryActionReason("approved", "The one explicit action is still in progress.")}</p>
-          </div>
-          <div>
-            <button
-              className={styles.dangerButton}
               type="button"
               disabled={
-                stopBusy ||
-                (busy && pendingExecutionAction === null) ||
-                (pendingExecutionAction === null &&
-                  project?.status !== "generating" &&
-                  project?.status !== "revising" &&
-                  project?.status !== "repairing")
+                operationBusy ||
+                recoveryOwnsOrdinaryActions ||
+                topologyEligibility?.eligible !== true
               }
-              aria-describedby={generationStopReasonId}
-              onClick={() => void stopActiveGeneration()}
+              aria-describedby={topologyRepairReasonId}
+              onClick={() => {
+                if (!project || topologyEligibility?.eligible !== true) return;
+                void performAction(
+                  {
+                    action: "repair-document-topology",
+                    expectedRevision: topologyEligibility.sourceRevision,
+                    sourceRevision: topologyEligibility.sourceRevision,
+                    sourceRunId: topologyEligibility.sourceRunId,
+                    sourceOutputSha256: topologyEligibility.sourceOutputSha256,
+                  },
+                  "Reconstructing and validating the canonical document with zero provider requests",
+                  topologyEligibility.sourceRevision
+                );
+              }}
             >
-              Stop generation
+              Apply zero-provider topology repair
             </button>
-            <p id={generationStopReasonId} className={styles.actionReason}>
-              {stopBusy
-                ? "The exact stop request is being recorded. Another Stop is unavailable until this request finishes."
-                : pendingExecutionAction
-                  ? `Available while the ${pendingExecutionAction.replaceAll("-", " ")} request is pending. Stop first refreshes the exact durable state, then prevents late output from being admitted; it may not terminate the provider request itself.`
-                  : busy
-                    ? "Stop is unavailable because the current creator operation is not a provider execution request."
-                    : project?.status === "generating" || project?.status === "revising" || project?.status === "repairing"
-                      ? "Available while initial, revision, or repair generation is active. Stop prevents late output from being admitted; it may not terminate the provider request itself."
-                      : "Stop is available only while initial, revision, or repair generation is active."}
+            <p id={topologyRepairReasonId} className={styles.actionReason}>
+              {topologyRepairReason}
             </p>
-          </div>
-        </div>
-      </section>
+          </section>
 
-      <section className={styles.section} aria-labelledby="validation-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Validation and files</p><h2 id="validation-title">Ten deterministic gates</h2></div>
-          <span className={styles.statePill}>{project?.validation ? (project.validation.valid ? "Passed" : "Blocked") : "Unavailable"}</span>
-        </div>
-        <p className={styles.policyCopy}>Schema → limits → paths → content safety → entrypoint → local references → HTML structure → accessibility → preview readiness → manifest and hashes.</p>
-        {project?.validation ? (
-          <>
-            <dl className={styles.detailList}>
-              <div><dt>Issue digest</dt><dd>{project.validation.issueDigest}</dd></div>
-              <div><dt>Bundle digest</dt><dd>{project.validation.bundleDigest ?? "No valid bundle digest"}</dd></div>
-              <div><dt>Stages completed</dt><dd>{project.validation.stagesCompleted.join(", ")}</dd></div>
-            </dl>
-            {project.validation.issues.length ? (
-              <ul className={styles.issueList}>{project.validation.issues.map((issue, index) => (
-                <li key={`${issue.code}-${issue.filePath ?? "bundle"}-${index}`}>
-                  <strong>{issue.code}</strong><span>{issue.severity} · {issue.filePath ?? "bundle"}</span><p>{issue.message}</p><p>Repair context: {issue.suggestedRepairContext}</p>
-                </li>
-              ))}</ul>
-            ) : <p className={styles.successNotice}>No blocking issues or warnings were reported.</p>}
-          </>
-        ) : <p className={styles.emptyState}>Files and validation findings are unavailable until explicit execution returns output.</p>}
-
-        {project?.artifactProposal ? (
-          <div className={styles.fileList} aria-label="Generated file inventory">
-            {project.artifactProposal.files.map((file) => (
-              <details key={file.path}>
-                <summary><strong>{file.path}</strong><span>{file.mediaType} · {new TextEncoder().encode(file.content).length.toLocaleString()} bytes</span></summary>
-                <pre tabIndex={0}>{file.content}</pre>
-              </details>
-            ))}
-          </div>
-        ) : <p className={styles.emptyState}>No generated file proposal is available to inspect.</p>}
-      </section>
-
-      <section className={styles.section} aria-labelledby="topology-repair-title">
-        <div className={styles.sectionHeader}>
-          <div>
-            <p className={styles.eyebrow}>Server-owned document boundary</p>
-            <h2 id="topology-repair-title">Deterministic topology repair</h2>
-          </div>
-          <span className={styles.statePill}>
-            {publishedDocumentTopology
-              ? "Published · server-owned"
-              : project?.topologyRepair?.status === "completed"
-              ? "Completed · 0 provider requests"
-              : project?.topologyRepair?.status === "pending"
-                ? "Pending · 0 provider requests"
-                : topologyEligibilityLoading
-                  ? "Verifying"
-                  : topologyEligibility?.eligible
-                    ? "Eligible"
-                    : "Unavailable"}
-          </span>
-        </div>
-        <p className={styles.policyCopy}>
-          CodexForge, not generated output, owns the one HTML document shell,
-          exact viewport, main landmark, and primary heading placement. This
-          action is offered only when the exact retained response has one
-          unambiguous topology-only rejection; it never contacts a provider.
-        </p>
-        {publishedDocumentTopology ? (
-          <>
-            <h3>Published document construction provenance</h3>
-            <dl className={styles.detailList}>
-              <div><dt>Canonicalizer</dt><dd>{publishedDocumentTopology.canonicalizerVersion}</dd></div>
-              <div><dt>Source response contract</dt><dd>{publishedDocumentTopology.sourceResponseContractVersion}</dd></div>
-              <div><dt>Published response contract</dt><dd>{publishedDocumentTopology.responseContractVersion}</dd></div>
-              <div><dt>Input digest</dt><dd>{publishedDocumentTopology.inputDigest}</dd></div>
-              <div><dt>Output HTML SHA-256</dt><dd>{publishedDocumentTopology.outputHtmlSha256}</dd></div>
-              <div><dt>Output bundle digest</dt><dd>{publishedDocumentTopology.outputBundleDigest}</dd></div>
-              <div><dt>Transformation digest</dt><dd>{publishedDocumentTopology.transformationDigest}</dd></div>
-              <div><dt>Ordered operations</dt><dd>{publishedDocumentTopology.orderedOperations.join(" → ")}</dd></div>
-            </dl>
-          </>
-        ) : null}
-        {project?.topologyRepair ? (
-          <dl className={styles.detailList}>
-            <div><dt>Source state revision</dt><dd>{project.topologyRepair.sourceStateRevision}</dd></div>
-            <div><dt>Source run</dt><dd>{project.topologyRepair.sourceRunId}</dd></div>
-            <div><dt>Source response SHA-256</dt><dd>{project.topologyRepair.sourceOutputSha256}</dd></div>
-            <div><dt>Transformation digest</dt><dd>{project.topologyRepair.transformationDigest}</dd></div>
-            <div><dt>Provider requests</dt><dd>{project.topologyRepair.providerRequests}</dd></div>
-            <div><dt>Operator authorized</dt><dd>{project.topologyRepair.operatorAuthorized ? "Yes" : "No"}</dd></div>
-            <div><dt>Automatic repair</dt><dd>{project.topologyRepair.automaticRepair ? "Yes" : "No"}</dd></div>
-            <div><dt>Completed</dt><dd>{project.topologyRepair.completedAt ?? "Pending exact publication"}</dd></div>
-          </dl>
-        ) : null}
-        <button
-          className={styles.primaryButton}
-          type="button"
-          disabled={
-            operationBusy ||
-            recoveryOwnsOrdinaryActions ||
-            topologyEligibility?.eligible !== true
-          }
-          aria-describedby={topologyRepairReasonId}
-          onClick={() => {
-            if (!project || topologyEligibility?.eligible !== true) return;
-            void performAction(
-              {
-                action: "repair-document-topology",
-                expectedRevision: topologyEligibility.sourceRevision,
-                sourceRevision: topologyEligibility.sourceRevision,
-                sourceRunId: topologyEligibility.sourceRunId,
-                sourceOutputSha256: topologyEligibility.sourceOutputSha256,
-              },
-              "Reconstructing and validating the canonical document with zero provider requests",
-              topologyEligibility.sourceRevision
-            );
-          }}
-        >
-          Apply zero-provider topology repair
-        </button>
-        <p id={topologyRepairReasonId} className={styles.actionReason}>
-          {topologyRepairReason}
-        </p>
-      </section>
-
-      <section className={styles.section} aria-labelledby="preview-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Preview</p><h2 id="preview-title">Loopback-only sandbox</h2></div>
-          <span className={styles.statePill}>{project?.preview.status ?? "Unavailable"}</span>
-        </div>
-        <p className={styles.policyCopy}>Generated code runs only in an iframe sandbox with <code>allow-scripts</code>. Same-origin access, forms, popups, downloads, top navigation, objects, frames, storage, and network connections remain blocked.</p>
-        <div className={styles.actionGrid}>
-          <div>
-            <button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "ready"} aria-describedby={previewStartReasonId} onClick={() => performAction("start-preview", "Starting the exact sandbox preview")}>Start preview</button>
-            <p id={previewStartReasonId} className={styles.actionReason}>{ordinaryActionReason("ready")}</p>
-          </div>
-          <div>
-            <button className={styles.secondaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "preview_available"} aria-describedby={previewStopReasonId} onClick={() => performAction("stop-preview", "Stopping the sandbox preview")}>Stop preview</button>
-            <p id={previewStopReasonId} className={styles.actionReason}>{ordinaryActionReason("preview_available")}</p>
-          </div>
-        </div>
-        {previewUrl ? (
-          <div className={styles.previewFrameShell}>
-            <iframe title={`Sandbox preview of ${project?.identity.projectTitle ?? "generated static project"}`} src={previewUrl} sandbox="allow-scripts" referrerPolicy="no-referrer" />
-          </div>
-        ) : previewLocallySuppressed ? (
-          <p className={styles.emptyState}>This preview was hidden locally when stop or cancel was requested. It remains hidden across page reloads in this tab until the server confirms that it stopped or a new preview is explicitly started.</p>
-        ) : <p className={styles.emptyState}>Preview is unavailable until validation passes, a revision is materialized, and you explicitly start it.</p>}
-      </section>
-
-      <section className={styles.section} aria-labelledby="revision-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Up to two revisions</p><h2 id="revision-title">Review and approve each revision separately</h2></div>
-          <span className={styles.statePill}>{project ? `${project.revisionRequests.length}/2 prepared` : "Unavailable"}</span>
-        </div>
-        <p className={styles.policyCopy}>
-          A revision always targets the exact current validated artifact. Preparing its plan does not bind a new run, approve generation, or execute a provider.
-        </p>
-        {latestRevisionRequest ? (
-          <dl className={styles.detailList}>
-            <div><dt>Revision</dt><dd>{latestRevisionRequest.revisionNumber}</dd></div>
-            <div><dt>Source artifact</dt><dd>{latestRevisionRequest.sourceArtifactRevision}</dd></div>
-            <div><dt>Target artifact</dt><dd>{latestRevisionRequest.targetArtifactRevision}</dd></div>
-            <div><dt>Plan digest</dt><dd>{latestRevisionRequest.planDigest}</dd></div>
-            <div><dt>Brief digest</dt><dd>{latestRevisionRequest.revisionBriefDigest}</dd></div>
-            <div><dt>Plan approval</dt><dd>{latestRevisionRequest.planApprovedAt ?? "Not approved"}</dd></div>
-          </dl>
-        ) : null}
-        <div className={styles.form}>
-          <label htmlFor={revisionBriefId}>Exact revision brief</label>
-          <textarea
-            id={revisionBriefId}
-            value={displayedRevisionBrief}
-            maxLength={CREATOR_MAX_REVISION_BRIEF_LENGTH}
-            rows={5}
-            disabled={revisionBriefDisabled}
-            aria-describedby={revisionBriefDisabled ? revisionBriefDisabledReasonId : `${revisionBriefId}-help`}
-            onChange={(event) => setRevisionBrief(event.target.value)}
-          />
-          <p id={revisionBriefDisabledReasonId} className={styles.actionReason}>{revisionBriefDisabledReason}</p>
-          <p id={`${revisionBriefId}-help`} className={styles.fieldHint}>
-            {displayedRevisionBrief.length}/{CREATOR_MAX_REVISION_BRIEF_LENGTH} characters. {project?.status === "ready" ? "This visible brief remains editable until plan preparation." : "This is the exact recorded revision brief; it is locked outside the ready state."}
-          </p>
-        </div>
-        <div className={styles.actionGridThree}>
-          <div>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={revisionRequestDisabled}
-              aria-describedby={revisionRequestReasonId}
-              onClick={() => currentArtifactRevision === null ? undefined : performAction(
-                {
-                  action: "request-revision",
-                  expectedRevision: project?.stateRevision ?? 0,
-                  sourceArtifactRevision: currentArtifactRevision,
-                  revisionBrief: revisionBrief.trim(),
-                },
-                "Preparing the exact revision plan without binding or executing a provider"
-              )}
-            >
-              Prepare revision plan
-            </button>
-            <p id={revisionRequestReasonId} className={styles.actionReason}>{revisionRequestReason}</p>
-          </div>
-          <div>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_revision_plan_approval"}
-              aria-describedby={revisionPlanApprovalReasonId}
-              onClick={() => performAction("approve-revision-plan", "Approving the exact revision plan without approving generation")}
-            >
-              Approve revision plan
-            </button>
-            <p id={revisionPlanApprovalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_revision_plan_approval")}</p>
-          </div>
-          <div>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_revision_generation_approval"}
-              aria-describedby={revisionGenerationApprovalReasonId}
-              onClick={() => performAction("approve-revision-generation", "Recording the separate revision generation approval")}
-            >
-              Approve revision generation
-            </button>
-            <p id={revisionGenerationApprovalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_revision_generation_approval")}</p>
-          </div>
-          <div>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "revision_generation_approved"}
-              aria-describedby={revisionExecutionReasonId}
-              onClick={() => performAction("execute-revision-generation", "Generating and validating one exact approved revision")}
-            >
-              Execute revision once
-            </button>
-            <p id={revisionExecutionReasonId} className={styles.actionReason}>{ordinaryActionReason("revision_generation_approved")}</p>
-          </div>
-        </div>
-      </section>
-
-      <section className={styles.section} aria-labelledby="repair-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>One repair maximum</p><h2 id="repair-title">Separate repair approval and execution</h2></div>
-          <span className={styles.statePill}>{project?.repair ? "Attempt 1 used" : "Not requested"}</span>
-        </div>
-        <div className={styles.actionGridThree}>
-          <div><button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || (project?.status !== "rejected_output" && project?.status !== "ready") || Boolean(project?.repair) || !project?.validation?.issues.length} aria-describedby={repairReasonId} onClick={() => performAction("request-repair", "Binding the one permitted repair run")}>Request one repair</button></div>
-          <div><button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_repair_approval"} aria-describedby={repairApprovalReasonId} onClick={() => performAction("approve-repair", "Recording the separate repair approval")}>Approve repair</button><p id={repairApprovalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_repair_approval")}</p></div>
-          <div><button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "repair_approved"} aria-describedby={repairExecutionReasonId} onClick={() => performAction("execute-repair", "Executing and validating the one repair attempt")}>Execute repair once</button><p id={repairExecutionReasonId} className={styles.actionReason}>{ordinaryActionReason("repair_approved")}</p></div>
-        </div>
-        <p id={repairReasonId} className={styles.actionReason}>{repairReason}</p>
-      </section>
-
-      <section className={styles.section} aria-labelledby="export-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Export</p><h2 id="export-title">Manifest and individual static files</h2></div>
-          <span className={styles.statePill}>{project?.exportManifest ? "Manifest prepared" : "Unavailable"}</span>
-        </div>
-        <div className={styles.actionGrid}>
-          <div>
-            <button
-              className={styles.secondaryButton}
-              type="button"
-              disabled={operationBusy || recoveryOwnsOrdinaryActions || !canRestorePriorPublication}
-              aria-describedby={restorePriorReasonId}
-              onClick={() => performAction(
-                "restore-prior-publication",
-                `Restoring preserved validated artifact revision ${preservedArtifactRevision ?? "unknown"} without provider execution`
-              )}
-            >
-              Restore prior validated revision
-            </button>
-            <p id={restorePriorReasonId} className={styles.actionReason}>{restorePriorReason}</p>
-          </div>
-        </div>
-        <button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || (project?.status !== "ready" && !canRecoverExport)} aria-describedby={exportReasonId} onClick={() => performAction("export", "Verifying the deterministic export manifest and every file hash")}>{canRecoverExport ? "Export preserved valid revision" : "Make export available"}</button>
-        <p id={exportReasonId} className={styles.actionReason}>{operationBusy ? "Another exact action is in progress." : recoveryOwnershipReason ?? (canRecoverExport ? "A prior validated revision was preserved and can be recovered as an export." : statusReason(project, "ready"))}</p>
-        {project?.status === "exported" && project.exportManifest ? (
-          <div className={styles.exportPanel}>
-            <dl className={styles.detailList}>
-              <div><dt>Manifest digest</dt><dd>{project.exportManifest.manifestDigest}</dd></div>
-              <div><dt>Aggregate digest</dt><dd>{project.exportManifest.aggregateDigest}</dd></div>
-              <div><dt>Aggregate bytes</dt><dd>{project.exportManifest.aggregateBytes.toLocaleString()}</dd></div>
-              <div><dt>Source run</dt><dd>{project.exportManifest.sourceRunId}</dd></div>
-            </dl>
-            <div className={styles.downloadLinks}>
-              <a href={`/api/codexforge/creator/projects/${project.identity.projectId}/export/${project.exportManifest.artifactRevision}/manifest`}>Download manifest JSON</a>
-              {project.exportManifest.files.map((file) => <a key={file.path} href={buildFileUrl(project.identity.projectId, project.exportManifest!.artifactRevision, file.path)}>Download {file.path}</a>)}
+          <section className={styles.section} aria-labelledby="preview-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Preview</p><h2 id="preview-title">Loopback-only sandbox</h2></div>
+              <span className={styles.statePill}>{project?.preview.status ?? "Unavailable"}</span>
             </div>
-            <p className={styles.fieldHint}>ZIP packaging and deployment are not provided in v0.</p>
-          </div>
-        ) : <p className={styles.emptyState}>Export links remain unavailable until a ready manifest is explicitly verified.</p>}
-      </section>
+            <p className={styles.policyCopy}>Generated code runs only in an iframe sandbox with <code>allow-scripts</code>. Same-origin access, forms, popups, downloads, top navigation, objects, frames, storage, and network connections remain blocked.</p>
+            <div className={styles.actionGrid}>
+              <div>
+                <button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "ready"} aria-describedby={previewStartReasonId} onClick={() => performAction("start-preview", "Starting the exact sandbox preview")}>Start preview</button>
+                <p id={previewStartReasonId} className={styles.actionReason}>{ordinaryActionReason("ready")}</p>
+              </div>
+              <div>
+                <button className={styles.secondaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "preview_available"} aria-describedby={previewStopReasonId} onClick={() => performAction("stop-preview", "Stopping the sandbox preview")}>Stop preview</button>
+                <p id={previewStopReasonId} className={styles.actionReason}>{ordinaryActionReason("preview_available")}</p>
+              </div>
+            </div>
+            {previewUrl ? (
+              <div className={styles.previewFrameShell}>
+                <iframe title={`Sandbox preview of ${project?.identity.projectTitle ?? "generated static project"}`} src={previewUrl} sandbox="allow-scripts" referrerPolicy="no-referrer" />
+              </div>
+            ) : previewLocallySuppressed ? (
+              <p className={styles.emptyState}>This preview was hidden locally when stop or cancel was requested. It remains hidden across page reloads in this tab until the server confirms that it stopped or a new preview is explicitly started.</p>
+            ) : <p className={styles.emptyState}>Preview is unavailable until validation passes, a revision is materialized, and you explicitly start it.</p>}
+          </section>
 
-      <section className={styles.section} aria-labelledby="audit-title">
-        <div className={styles.sectionHeader}>
-          <div><p className={styles.eyebrow}>Audit</p><h2 id="audit-title">Complete bounded creator trail</h2></div>
-          <Link className={styles.secondaryLink} href={project ? `/jarvis-audit?creatorProject=${project.identity.projectId}` : "/jarvis-audit"}>Open Jarvis audit</Link>
-        </div>
-        {project?.auditEvents.length ? (
-          <ol className={styles.auditList}>{project.auditEvents.map((event) => (
-            <li key={event.eventId}><div><strong>{event.eventType}</strong><span>state r{event.stateRevision} · {event.occurredAt}</span></div><p>{event.summary}</p><p>Event {event.eventId} · source run {event.sourceRunId ?? "none"} · artifact revision {event.artifactRevision ?? "none"}</p></li>
-          ))}</ol>
-        ) : <p className={styles.emptyState}>No creator audit events exist before a request is submitted.</p>}
-        <div className={styles.footerActions}>
-          <button className={styles.dangerButton} type="button" disabled={operationBusy || !canCancel} aria-describedby={cancelReasonId} onClick={() => performAction("cancel", "Canceling creator work without claiming provider termination")}>Cancel creator</button>
-          <p id={cancelReasonId}>{cancelReason}</p>
-        </div>
-      </section>
+          <section className={styles.section} aria-labelledby="revision-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Up to two revisions</p><h2 id="revision-title">Review and approve each revision separately</h2></div>
+              <span className={styles.statePill}>{project ? `${project.revisionRequests.length}/2 prepared` : "Unavailable"}</span>
+            </div>
+            <p className={styles.policyCopy}>
+              A revision always targets the exact current validated artifact. Preparing its plan does not bind a new run, approve generation, or execute a provider.
+            </p>
+            {latestRevisionRequest ? (
+              <dl className={styles.detailList}>
+                <div><dt>Revision</dt><dd>{latestRevisionRequest.revisionNumber}</dd></div>
+                <div><dt>Source artifact</dt><dd>{latestRevisionRequest.sourceArtifactRevision}</dd></div>
+                <div><dt>Target artifact</dt><dd>{latestRevisionRequest.targetArtifactRevision}</dd></div>
+                <div><dt>Plan digest</dt><dd>{latestRevisionRequest.planDigest}</dd></div>
+                <div><dt>Brief digest</dt><dd>{latestRevisionRequest.revisionBriefDigest}</dd></div>
+                <div><dt>Plan approval</dt><dd>{latestRevisionRequest.planApprovedAt ?? "Not approved"}</dd></div>
+              </dl>
+            ) : null}
+            <div className={styles.form}>
+              <label htmlFor={revisionBriefId}>Exact revision brief</label>
+              <textarea
+                id={revisionBriefId}
+                value={displayedRevisionBrief}
+                maxLength={CREATOR_MAX_REVISION_BRIEF_LENGTH}
+                rows={5}
+                disabled={revisionBriefDisabled}
+                aria-describedby={revisionBriefDisabled ? revisionBriefDisabledReasonId : `${revisionBriefId}-help`}
+                onChange={(event) => setRevisionBrief(event.target.value)}
+              />
+              <p id={revisionBriefDisabledReasonId} className={styles.actionReason}>{revisionBriefDisabledReason}</p>
+              <p id={`${revisionBriefId}-help`} className={styles.fieldHint}>
+                {displayedRevisionBrief.length}/{CREATOR_MAX_REVISION_BRIEF_LENGTH} characters. {project?.status === "ready" ? "This visible brief remains editable until plan preparation." : "This is the exact recorded revision brief; it is locked outside the ready state."}
+              </p>
+            </div>
+            <div className={styles.actionGridThree}>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={revisionRequestDisabled}
+                  aria-describedby={revisionRequestReasonId}
+                  onClick={() => currentArtifactRevision === null ? undefined : performAction(
+                    {
+                      action: "request-revision",
+                      expectedRevision: project?.stateRevision ?? 0,
+                      sourceArtifactRevision: currentArtifactRevision,
+                      revisionBrief: revisionBrief.trim(),
+                    },
+                    "Preparing the exact revision plan without binding or executing a provider"
+                  )}
+                >
+                  Prepare revision plan
+                </button>
+                <p id={revisionRequestReasonId} className={styles.actionReason}>{revisionRequestReason}</p>
+              </div>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_revision_plan_approval"}
+                  aria-describedby={revisionPlanApprovalReasonId}
+                  onClick={() => performAction("approve-revision-plan", "Approving the exact revision plan without approving generation")}
+                >
+                  Approve revision plan
+                </button>
+                <p id={revisionPlanApprovalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_revision_plan_approval")}</p>
+              </div>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_revision_generation_approval"}
+                  aria-describedby={revisionGenerationApprovalReasonId}
+                  onClick={() => performAction("approve-revision-generation", "Recording the separate revision generation approval")}
+                >
+                  Approve revision generation
+                </button>
+                <p id={revisionGenerationApprovalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_revision_generation_approval")}</p>
+              </div>
+              <div>
+                <button
+                  className={styles.primaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "revision_generation_approved"}
+                  aria-describedby={revisionExecutionReasonId}
+                  onClick={() => performAction("execute-revision-generation", "Generating and validating one exact approved revision")}
+                >
+                  Execute revision once
+                </button>
+                <p id={revisionExecutionReasonId} className={styles.actionReason}>{ordinaryActionReason("revision_generation_approved")}</p>
+              </div>
+            </div>
+          </section>
+
+          <section className={styles.section} aria-labelledby="repair-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>One repair maximum</p><h2 id="repair-title">Separate repair approval and execution</h2></div>
+              <span className={styles.statePill}>{project?.repair ? "Attempt 1 used" : "Not requested"}</span>
+            </div>
+            <div className={styles.actionGridThree}>
+              <div><button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || (project?.status !== "rejected_output" && project?.status !== "ready") || Boolean(project?.repair) || !project?.validation?.issues.length} aria-describedby={repairReasonId} onClick={() => performAction("request-repair", "Binding the one permitted repair run")}>Request one repair</button></div>
+              <div><button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "awaiting_repair_approval"} aria-describedby={repairApprovalReasonId} onClick={() => performAction("approve-repair", "Recording the separate repair approval")}>Approve repair</button><p id={repairApprovalReasonId} className={styles.actionReason}>{ordinaryActionReason("awaiting_repair_approval")}</p></div>
+              <div><button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || project?.status !== "repair_approved"} aria-describedby={repairExecutionReasonId} onClick={() => performAction("execute-repair", "Executing and validating the one repair attempt")}>Execute repair once</button><p id={repairExecutionReasonId} className={styles.actionReason}>{ordinaryActionReason("repair_approved")}</p></div>
+            </div>
+            <p id={repairReasonId} className={styles.actionReason}>{repairReason}</p>
+          </section>
+
+          <section className={styles.section} aria-labelledby="export-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Export</p><h2 id="export-title">Manifest and individual static files</h2></div>
+              <span className={styles.statePill}>{project?.exportManifest ? "Manifest prepared" : "Unavailable"}</span>
+            </div>
+            <div className={styles.actionGrid}>
+              <div>
+                <button
+                  className={styles.secondaryButton}
+                  type="button"
+                  disabled={operationBusy || recoveryOwnsOrdinaryActions || !canRestorePriorPublication}
+                  aria-describedby={restorePriorReasonId}
+                  onClick={() => performAction(
+                    "restore-prior-publication",
+                    `Restoring preserved validated artifact revision ${preservedArtifactRevision ?? "unknown"} without provider execution`
+                  )}
+                >
+                  Restore prior validated revision
+                </button>
+                <p id={restorePriorReasonId} className={styles.actionReason}>{restorePriorReason}</p>
+              </div>
+            </div>
+            <button className={styles.primaryButton} type="button" disabled={operationBusy || recoveryOwnsOrdinaryActions || (project?.status !== "ready" && !canRecoverExport)} aria-describedby={exportReasonId} onClick={() => performAction("export", "Verifying the deterministic export manifest and every file hash")}>{canRecoverExport ? "Export preserved valid revision" : "Make export available"}</button>
+            <p id={exportReasonId} className={styles.actionReason}>{operationBusy ? "Another exact action is in progress." : recoveryOwnershipReason ?? (canRecoverExport ? "A prior validated revision was preserved and can be recovered as an export." : statusReason(project, "ready"))}</p>
+            {project?.status === "exported" && project.exportManifest ? (
+              <div className={styles.exportPanel}>
+                <dl className={styles.detailList}>
+                  <div><dt>Manifest digest</dt><dd>{project.exportManifest.manifestDigest}</dd></div>
+                  <div><dt>Aggregate digest</dt><dd>{project.exportManifest.aggregateDigest}</dd></div>
+                  <div><dt>Aggregate bytes</dt><dd>{project.exportManifest.aggregateBytes.toLocaleString()}</dd></div>
+                  <div><dt>Source run</dt><dd>{project.exportManifest.sourceRunId}</dd></div>
+                </dl>
+                <div className={styles.downloadLinks}>
+                  <a href={`/api/codexforge/creator/projects/${project.identity.projectId}/export/${project.exportManifest.artifactRevision}/manifest`}>Download manifest JSON</a>
+                  {project.exportManifest.files.map((file) => <a key={file.path} href={buildFileUrl(project.identity.projectId, project.exportManifest!.artifactRevision, file.path)}>Download {file.path}</a>)}
+                </div>
+                <p className={styles.fieldHint}>ZIP packaging and deployment are not provided in v0.</p>
+              </div>
+            ) : <p className={styles.emptyState}>Export links remain unavailable until a ready manifest is explicitly verified.</p>}
+          </section>
+
+          <section className={styles.section} aria-labelledby="audit-title">
+            <div className={styles.sectionHeader}>
+              <div><p className={styles.eyebrow}>Audit</p><h2 id="audit-title">Complete bounded creator trail</h2></div>
+              <Link className={styles.secondaryLink} href={project ? `/jarvis-audit?creatorProject=${project.identity.projectId}` : "/jarvis-audit"}>Open Jarvis audit</Link>
+            </div>
+            {project?.auditEvents.length ? (
+              <ol className={styles.auditList}>{project.auditEvents.map((event) => (
+                <li key={event.eventId}><div><strong>{event.eventType}</strong><span>state r{event.stateRevision} · {event.occurredAt}</span></div><p>{event.summary}</p><p>Event {event.eventId} · source run {event.sourceRunId ?? "none"} · artifact revision {event.artifactRevision ?? "none"}</p></li>
+              ))}</ol>
+            ) : <p className={styles.emptyState}>No creator audit events exist before a request is submitted.</p>}
+            <div className={styles.footerActions}>
+              <button className={styles.dangerButton} type="button" disabled={operationBusy || !canCancel} aria-describedby={cancelReasonId} onClick={() => performAction("cancel", "Canceling creator work without claiming provider termination")}>Cancel creator</button>
+              <p id={cancelReasonId}>{cancelReason}</p>
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

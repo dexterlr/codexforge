@@ -10,6 +10,10 @@ import {
 } from "./private-alpha-validation";
 import type { PrivateAlphaExecutionErrorCode } from "./private-alpha-types";
 import type { PrivateAlphaProviderGenerationInput } from "./private-alpha-provider.server";
+import type {
+  PrivateAlphaLocalModelSelection,
+  PrivateAlphaLocalRuntimeModel,
+} from "./private-alpha-local-models";
 
 export const PRIVATE_ALPHA_OLLAMA_ORIGIN = "http://127.0.0.1:11434";
 export const PRIVATE_ALPHA_OLLAMA_TAGS_PATH = "/api/tags";
@@ -28,6 +32,9 @@ type PrivateAlphaOllamaClientOptions = Readonly<{
   fetchFn: PrivateAlphaFetchLike;
   availabilityTimeoutMs: number;
   generationTimeoutMs: number;
+  model: PrivateAlphaLocalRuntimeModel;
+  expectedInstalledDigest: string | null;
+  thinkLevel: "low" | "medium";
 }>;
 
 type PrivateAlphaOllamaFailureStatus = 503 | 504;
@@ -49,7 +56,7 @@ export type PrivateAlphaOllamaAvailability = Readonly<{
 export type PrivateAlphaOllamaGenerationInput = PrivateAlphaProviderGenerationInput;
 
 export type PrivateAlphaOllamaGenerationResult = Readonly<{
-  model: "gpt-oss:20b";
+  model: PrivateAlphaLocalRuntimeModel;
   outputText: string;
   doneReason: string | null;
   totalDurationNanoseconds: number | null;
@@ -234,7 +241,12 @@ async function requestOllama(
   }
 }
 
-function extractInstalledModels(payload: unknown): readonly string[] {
+type PrivateAlphaInstalledOllamaModel = Readonly<{
+  name: string;
+  digest: string | null;
+}>;
+
+function extractInstalledModels(payload: unknown): readonly PrivateAlphaInstalledOllamaModel[] {
   if (!isRecord(payload) || !Array.isArray(payload.models)) {
     throw createOllamaError(
       "ollama_malformed_response",
@@ -243,7 +255,7 @@ function extractInstalledModels(payload: unknown): readonly string[] {
     );
   }
 
-  const installedModels: string[] = [];
+  const installedModels: PrivateAlphaInstalledOllamaModel[] = [];
   for (const modelEntry of payload.models) {
     if (!isRecord(modelEntry)) {
       throw createOllamaError(
@@ -260,14 +272,20 @@ function extractInstalledModels(payload: unknown): readonly string[] {
           ? modelEntry.name
           : null;
     if (discoveredName) {
-      installedModels.push(discoveredName);
+      installedModels.push({
+        name: discoveredName,
+        digest: typeof modelEntry.digest === "string" ? modelEntry.digest : null,
+      });
     }
   }
 
   return installedModels;
 }
 
-function parseGenerationResult(payload: unknown): PrivateAlphaOllamaGenerationResult {
+function parseGenerationResult(
+  payload: unknown,
+  expectedModel: PrivateAlphaLocalRuntimeModel
+): PrivateAlphaOllamaGenerationResult {
   if (!isRecord(payload)) {
     throw createOllamaError(
       "ollama_malformed_response",
@@ -276,7 +294,7 @@ function parseGenerationResult(payload: unknown): PrivateAlphaOllamaGenerationRe
     );
   }
 
-  if (payload.model !== PRIVATE_ALPHA_PRODUCTION_MODEL) {
+  if (payload.model !== expectedModel) {
     throw createOllamaError(
       "ollama_malformed_response",
       "Local Ollama returned an unexpected model identifier.",
@@ -361,7 +379,7 @@ function parseGenerationResult(payload: unknown): PrivateAlphaOllamaGenerationRe
     : null;
 
   return {
-    model: PRIVATE_ALPHA_PRODUCTION_MODEL,
+    model: expectedModel,
     outputText: message.content,
     doneReason,
     totalDurationNanoseconds,
@@ -390,7 +408,13 @@ function createOllamaClient(
         });
 
         const installedModels = extractInstalledModels(payload);
-        const modelAvailable = installedModels.includes(PRIVATE_ALPHA_PRODUCTION_MODEL);
+        const exactModel = installedModels.find(
+          (installed) => installed.name === options.model
+        );
+        const modelAvailable =
+          exactModel !== undefined &&
+          (options.expectedInstalledDigest === null ||
+            exactModel.digest === options.expectedInstalledDigest);
 
         return {
           providerAvailable: true,
@@ -433,7 +457,7 @@ function createOllamaClient(
     async generateApprovedText(
       input: PrivateAlphaOllamaGenerationInput
     ): Promise<PrivateAlphaOllamaGenerationResult> {
-      if (input.model !== PRIVATE_ALPHA_PRODUCTION_MODEL) {
+      if (input.model !== options.model) {
         throw createOllamaError(
           "ollama_malformed_response",
           "Local Ollama request validation failed.",
@@ -484,10 +508,10 @@ function createOllamaClient(
             Accept: "application/json",
           },
           body: JSON.stringify({
-            model: PRIVATE_ALPHA_PRODUCTION_MODEL,
+            model: options.model,
             messages: input.jarvisChatRequest?.messages ?? [{ role: "user", content: input.approvedRequestText }],
             stream: false,
-            think: PRIVATE_ALPHA_OLLAMA_THINK_LEVEL,
+            think: options.thinkLevel,
             options: {
               num_predict: input.maximumOutputTokens,
               ...(input.jarvisChatRequest && { temperature: input.jarvisChatRequest.temperature }),
@@ -501,7 +525,7 @@ function createOllamaClient(
         timeoutStatus: 504,
       });
 
-      return parseGenerationResult(payload);
+      return parseGenerationResult(payload, options.model);
     },
   };
 }
@@ -511,6 +535,22 @@ export function createPrivateAlphaOllamaClient(): PrivateAlphaOllamaClient {
     fetchFn: fetch,
     availabilityTimeoutMs: PRIVATE_ALPHA_OLLAMA_AVAILABILITY_TIMEOUT_MS,
     generationTimeoutMs: PRIVATE_ALPHA_OLLAMA_GENERATION_TIMEOUT_MS,
+    model: PRIVATE_ALPHA_PRODUCTION_MODEL,
+    expectedInstalledDigest: null,
+    thinkLevel: PRIVATE_ALPHA_OLLAMA_THINK_LEVEL,
+  });
+}
+
+export function createPrivateAlphaOllamaClientForSelection(
+  selection: PrivateAlphaLocalModelSelection
+): PrivateAlphaOllamaClient {
+  return createOllamaClient({
+    fetchFn: fetch,
+    availabilityTimeoutMs: PRIVATE_ALPHA_OLLAMA_AVAILABILITY_TIMEOUT_MS,
+    generationTimeoutMs: PRIVATE_ALPHA_OLLAMA_GENERATION_TIMEOUT_MS,
+    model: selection.runtimeModel,
+    expectedInstalledDigest: selection.installedDigest,
+    thinkLevel: selection.thinkLevel,
   });
 }
 
@@ -518,6 +558,7 @@ export function createPrivateAlphaOllamaClientForTesting(input: {
   fetchFn?: PrivateAlphaFetchLike;
   availabilityTimeoutMs?: number;
   generationTimeoutMs?: number;
+  selection?: PrivateAlphaLocalModelSelection;
 } = {}): PrivateAlphaOllamaClient {
   return createOllamaClient({
     fetchFn: input.fetchFn ?? fetch,
@@ -525,5 +566,8 @@ export function createPrivateAlphaOllamaClientForTesting(input: {
       input.availabilityTimeoutMs ?? PRIVATE_ALPHA_OLLAMA_AVAILABILITY_TIMEOUT_MS,
     generationTimeoutMs:
       input.generationTimeoutMs ?? PRIVATE_ALPHA_OLLAMA_GENERATION_TIMEOUT_MS,
+    model: input.selection?.runtimeModel ?? PRIVATE_ALPHA_PRODUCTION_MODEL,
+    expectedInstalledDigest: input.selection?.installedDigest ?? null,
+    thinkLevel: input.selection?.thinkLevel ?? PRIVATE_ALPHA_OLLAMA_THINK_LEVEL,
   });
 }

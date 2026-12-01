@@ -4,10 +4,6 @@ import { useMemo, useState, type CSSProperties } from "react";
 import type { CodexForgeBrainGraph } from "@/lib/codexforge/brain/graph";
 import {
   buildKnowledgeTopology,
-  buildSemanticTopologyFixtureContext,
-  buildSemanticTopologyFixtureEvents,
-  buildSemanticTopologyFixtureGraph,
-  buildSemanticTopologyFixtureMemory,
   selectTopologyHotspots,
   type CodexForgeKnowledgeClusterNode,
 } from "@/lib/codexforge/brain/runtime";
@@ -20,16 +16,7 @@ type BrainKnowledgeTopologyPanelProps = {
 };
 
 export function BrainKnowledgeTopologyPanel({ graph }: BrainKnowledgeTopologyPanelProps) {
-  const topology = useMemo(() => {
-    const useFixture = graph.nodes.length === 0;
-    return buildKnowledgeTopology({
-      graph: useFixture ? buildSemanticTopologyFixtureGraph() : graph,
-      events: useFixture ? buildSemanticTopologyFixtureEvents() : [],
-      cognitiveMemory: useFixture ? buildSemanticTopologyFixtureMemory() : undefined,
-      predictiveContext: useFixture ? buildSemanticTopologyFixtureContext() : undefined,
-      now: useFixture ? 1767225600000 : graph.meta.updatedAt,
-    });
-  }, [graph]);
+  const topology = useMemo(() => buildKnowledgeTopology({ graph, now: graph.meta.updatedAt }), [graph]);
   const hotspots = useMemo(
     () => selectTopologyHotspots(topology, 6) as CodexForgeKnowledgeClusterNode[],
     [topology]
@@ -43,7 +30,7 @@ export function BrainKnowledgeTopologyPanel({ graph }: BrainKnowledgeTopologyPan
       <BrainSectionHeader
         eyebrow="Knowledge topology"
         title="Cluster graph and cognitive lanes"
-        description="Read-only cluster topology with deterministic layout and weighted relations."
+        description="Records are grouped by their content. Line weights show the calculated strength of each relationship."
         status={<BrainReadOnlyBadge label="read-only deterministic" />}
       />
 
@@ -196,12 +183,4 @@ const summaryStyle: CSSProperties = {
   background: "rgba(34,197,94,0.08)",
   fontSize: 12,
   lineHeight: 1.5,
-};
-
-const eyebrowStyle: CSSProperties = {
-  fontSize: 10,
-  fontWeight: 900,
-  letterSpacing: 0,
-  textTransform: "uppercase",
-  color: "rgba(186,230,253,0.86)",
 };

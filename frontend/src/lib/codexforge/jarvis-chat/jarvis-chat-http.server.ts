@@ -12,6 +12,7 @@ import {
   JARVIS_CHAT_MAX_HTTP_BODY_BYTES,
   JarvisChatPolicyError,
 } from "./jarvis-chat-policy";
+import type { JarvisChatActionResult } from "./jarvis-chat-types";
 
 const RESPONSE_HEADERS = {
   "Cache-Control": "no-store",
@@ -97,6 +98,25 @@ export function readJarvisChatListLimit(url: URL): number {
 
 export function jarvisChatJsonResponse(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: RESPONSE_HEADERS });
+}
+
+export async function jarvisChatMutationResponse(result: JarvisChatActionResult): Promise<NextResponse> {
+  if ("conversation" in result && process.env.CODEXFORGE_JARVIS_CHAT_DETERMINISTIC_TEST_MODE !== "1") {
+    const { conversation } = result;
+    // The committed revision identifies a saved user turn on first delivery, recovery and exact replay.
+    const savedTurn = conversation.idempotencyRecords.some(record => record.resultingRevision === conversation.revision &&
+      (record.action === "create_conversation" || record.action === "append_turn"));
+    if (savedTurn) {
+      try {
+        const { publishJarvisTurnMemory } = await import("../brain/learning/startup-context.server");
+        await publishJarvisTurnMemory(conversation);
+      } catch {
+        return failure(503, "briefing_pending",
+          "The turn was saved. Retry the same request to finish updating project memory for new chats.");
+      }
+    }
+  }
+  return jarvisChatJsonResponse({ ok: true, result }, result.responseStatus);
 }
 
 function failure(status: number, code: string, message: string): NextResponse {

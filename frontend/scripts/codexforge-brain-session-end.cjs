@@ -6,7 +6,28 @@ const path = require("node:path");
 const { stdin, stdout } = require("node:process");
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
-const { openRollout, readRollout } = require("./codexforge-brain-rollout.cjs");
+const { openRollout, readRollout, rolloutMatches } = require("./codexforge-brain-rollout.cjs");
+
+function mergeSessionMessages(indexed, transcript) {
+  const messages = new Map(indexed.map(message => [message.role + ":" + message.id, message]));
+  let changed = false;
+  for (const message of transcript) {
+    const key = message.role + ":" + message.id;
+    const saved = messages.get(key);
+    if (!saved) {
+      messages.set(key, message);
+      changed = true;
+    } else if (saved.turnId === message.turnId && saved.text === message.text && message.countedRuns?.length) {
+      const known = new Set(saved.countedRuns?.map(run => run.executionId));
+      const extra = message.countedRuns.filter(run => !known.has(run.executionId));
+      if (extra.length) {
+        messages.set(key, { ...saved, countedRuns: [...(saved.countedRuns ?? []), ...extra] });
+        changed = true;
+      }
+    }
+  }
+  return changed ? [...messages.values()].sort((a, b) => a.at.localeCompare(b.at)) : null;
+}
 
 async function main(workspace = path.resolve(__dirname, "..")) {
   const chunks = [];
@@ -22,44 +43,80 @@ async function main(workspace = path.resolve(__dirname, "..")) {
   process.chdir(workspace);
   require("./codexforge-brain-runtime.cjs");
   const history = require("@/lib/codexforge/brain/learning/codex-history.server");
-  if (history.comparablePath(event.cwd) !== history.comparablePath(fs.realpathSync.native(workspace))) return;
   const { resolveJarvisCreatorRuntimeIdentity } = require("@/lib/codexforge/jarvis-chat/jarvis-creator-runtime-identity.server");
   if (resolveJarvisCreatorRuntimeIdentity().testSuffix) return;
   const { boundThreadId } = require("@/lib/codexforge/brain/learning/development-chat.server");
+  const { projectCaptureSince } = require("@/lib/codexforge/brain/learning/project-capture-policy.server");
+  const { catalogChat, eligible, eligibleHeader, projectCwd } = require("./codexforge-brain-project-chats.cjs");
   const id = event.session_id;
-  if (boundThreadId() !== id) return;
+  const linked = boundThreadId() === id;
+  const since = linked ? null : projectCaptureSince();
+  if (linked ? history.comparablePath(event.cwd) !== history.comparablePath(fs.realpathSync.native(workspace))
+    : since === null || !projectCwd(event.cwd)) return;
   const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
   const { extractCodexChatMemory } = require("@/lib/codexforge/brain/learning/project-learning");
-  const { mergeRetainedChatMemory } = require("@/lib/codexforge/brain/learning/retained-chat-memory.server");
-  function stillBound() {
-    return boundThreadId() === id && history.comparablePath(event.cwd) === history.comparablePath(fs.realpathSync.native(workspace));
+  const { parseDecisionChange } = require("@/lib/codexforge/brain/learning/decision-change");
+  const { BrainCaptureQueued, mergeRetainedChatMemory } = require("@/lib/codexforge/brain/learning/retained-chat-memory.server");
+  let hasChange = false;
+  function save(source) {
+    const entries = extractCodexChatMemory(id, source);
+    try { mergeRetainedChatMemory(id, entries); }
+    catch (error) { if (error instanceof BrainCaptureQueued) return; throw error; }
+    hasChange ||= entries.some(entry => entry.kind === "decision" && entry.sourceLabel === "User message" &&
+      parseDecisionChange(entry.text));
+  }
+  function stillEnabled() {
+    return linked ? boundThreadId() === id : projectCaptureSince() === since;
+  }
+  let start = 0;
+  let catalogVerified = linked;
+  if (!linked) {
+    let row;
+    try { row = catalogChat(home, id); } catch { /* The verified rollout may be the last surviving source. */ }
+    if (row) {
+      if (!eligible(row, since) || history.comparablePath(row.cwd) !== history.comparablePath(event.cwd)) return;
+      catalogVerified = true;
+      start = row.started;
+    }
   }
   let messages;
-  try { messages = history.readCodexHistory(home, id, workspace); } catch { /* Catalogs may be closing. */ }
-  if (!stillBound()) return;
-  if (messages) mergeRetainedChatMemory(id, extractCodexChatMemory(id, messages));
+  if (catalogVerified) {
+    try { messages = history.readCodexHistory(home, id, event.cwd)?.filter(message => Date.parse(message.at) >= start); }
+    catch { /* Catalogs may be closing. */ }
+  }
+  if (!stillEnabled()) return;
+  if (messages) save(messages);
   let transcript;
   try {
     const fd = openRollout(event.transcript_path, home, id, history);
     if (fd !== null) {
-      try { transcript = readRollout(fd, id, workspace, history); } finally { fs.closeSync(fd); }
+      try {
+        const verified = catalogVerified || rolloutMatches(fd, id, event.cwd, history, header => {
+          if (!eligibleHeader(header, since)) return false;
+          start = Date.parse(header.payload.timestamp);
+          return true;
+        });
+        if (verified) transcript = readRollout(fd, id, event.cwd, history)?.filter(message => Date.parse(message.at) >= start);
+      } finally { fs.closeSync(fd); }
     }
   } catch { /* A verified SQLite snapshot can still be used independently. */ }
-  if (!messages && !transcript) throw new Error("No readable source for the linked chat.");
-  if (transcript && stillBound()) {
-    const seen = new Set((messages || []).map(message => message.role + ":" + message.id));
-    const additional = transcript.filter(message => !seen.has(message.role + ":" + message.id));
-    if (additional.length) {
-      const combined = [...(messages || []), ...additional].sort((a, b) => a.at.localeCompare(b.at));
-      mergeRetainedChatMemory(id, extractCodexChatMemory(id, combined));
-    }
+  if (!catalogVerified && !transcript) return;
+  if (!messages && !transcript) throw new Error("No readable source for the project chat.");
+  if (transcript && stillEnabled()) {
+    const combined = mergeSessionMessages(messages ?? [], transcript);
+    if (combined) save(combined);
+  }
+  if (hasChange && stillEnabled() && fs.existsSync(path.join(workspace, ".codex", "config.toml"))) {
+    // Persist evidence first. Give a closing chat a short opportunity to publish even if the worker is stopped.
+    const { publishProjectStartupContext } = require("@/lib/codexforge/brain/learning/startup-context.server");
+    await publishProjectStartupContext(100);
   }
 }
 
-module.exports = { main };
+module.exports = { main, mergeSessionMessages };
 if (require.main === module) {
   main().then(() => stdout.write("{}\n")).catch(() => {
-    console.error("CodexForge could not finish saving the linked chat at session end.");
+    console.error("CodexForge could not finish saving the project chat at session end.");
     process.exitCode = 1;
   });
 }

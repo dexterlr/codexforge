@@ -4414,6 +4414,7 @@ const DEFAULT_ROUTE_AVAILABILITY: CodexForgeCommandRouteAvailability = {
   "/provider-setup": true,
   "/token-router": true,
   "/brain": true,
+  "/work-assistant": true,
   "/files": true,
   "/tasks": true,
   "/closed-loop": true,
@@ -4554,6 +4555,8 @@ export function buildCodexForgeCommands(
       group: "User features",
       href: "/jarvis",
       keywords: [
+        "chatbot",
+        "chat bot",
         "Athena",
         "Athena command center",
         "Jarvis command center",
@@ -4564,6 +4567,15 @@ export function buildCodexForgeCommands(
         "normal user path is primary",
       ],
       priority: 10.11,
+    }),
+    buildRouteCommand(availability, {
+      id: "open-work-assistant",
+      label: "Work Assistant",
+      description: "Ask about a work task, review notes, or connect an inbox to discuss an email.",
+      group: "User features",
+      href: "/work-assistant",
+      keywords: ["email", "gmail", "inbox", "mailbox", "notes"],
+      priority: 10.12,
     }),
     buildRouteCommand(availability, {
       id: "open-jarvis-video-studio",
@@ -4584,10 +4596,13 @@ export function buildCodexForgeCommands(
     buildRouteCommand(availability, {
       id: "open-jarvis-trading-desk",
       label: "Trading research",
-      description: "Open research-only trading notes with no advice, live data, broker connection, automation, or order placement.",
+      description: "Review market observations, discuss a strategy with Trader Builder and check the Trading 212 practice connection.",
       group: "User features",
       href: "/jarvis-trading",
       keywords: [
+        "paper trading",
+        "simulator",
+        "practice account",
         "Jarvis Trading Desk",
         "trading workspace has dedicated polished page",
         "paper review only",
@@ -31942,9 +31957,10 @@ export function buildCodexForgeCommands(
     buildRouteCommand(availability, {
       id: "go-brain",
       label: "Go to Brain",
-      description: "Navigate to Brain graph inspection without mutation.",
+      description: "Search project memory for decisions, changes and the evidence behind each outcome.",
+      group: "User features",
       href: "/brain",
-      keywords: ["brain", "graph", "recall", "route"],
+      keywords: ["brain", "project memory", "recall", "history", "reports", "graph"],
       priority: 30,
     }),
     buildRouteCommand(availability, {

@@ -1,0 +1,2 @@
+# Codex loads this local Brain summary when the checkout has no higher-priority AGENTS file.
+project_doc_fallback_filenames = [".codexforge-brain-context.md"]

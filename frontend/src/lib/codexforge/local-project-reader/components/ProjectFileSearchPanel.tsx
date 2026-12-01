@@ -56,9 +56,8 @@ const label: CSSProperties = {
 
 const eyebrow: CSSProperties = {
   color: "#93c5fd",
-  fontSize: 11,
-  fontWeight: 900,
-  textTransform: "uppercase",
+  fontSize: "1rem",
+  fontWeight: 700,
 };
 
 const input: CSSProperties = {
@@ -67,9 +66,8 @@ const input: CSSProperties = {
   borderRadius: 8,
   boxSizing: "border-box",
   color: "#f8fafc",
-  fontSize: 13,
+  fontSize: "1rem",
   minWidth: 0,
-  outline: "none",
   padding: "11px 12px",
   width: "100%",
 };
@@ -85,7 +83,7 @@ const footer: CSSProperties = {
 
 const summaryText: CSSProperties = {
   color: "#cbd5e1",
-  fontSize: 12,
+  fontSize: "var(--shell-text-size)",
   lineHeight: 1.4,
   overflowWrap: "anywhere",
 };
@@ -96,8 +94,9 @@ const button: CSSProperties = {
   borderRadius: 8,
   color: "#dbeafe",
   cursor: "pointer",
-  fontSize: 12,
-  fontWeight: 850,
+  fontSize: "var(--shell-text-size)",
+  minHeight: "var(--shell-target-size)",
+  fontWeight: 700,
   padding: "9px 10px",
 };
 

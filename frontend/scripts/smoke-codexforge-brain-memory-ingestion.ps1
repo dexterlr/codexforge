@@ -3,6 +3,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSDefaultParameterValues = @{} + $PSDefaultParameterValues
+$PSDefaultParameterValues["Get-Content:Encoding"] = "UTF8"
 
 function Assert-FileExists {
   param([Parameter(Mandatory = $true)][string]$Path)
@@ -148,18 +150,11 @@ foreach ($marker in @("d3-force", "uuid", "nanoid", "Pinecone", "Chroma", "Weavi
   Assert-NotContains $allIngestionSource $marker "external dependency marker absent: $marker"
 }
 
-Assert-Contains $pageSource "mergeBrainMemoryIngestion" "Brain page imports/uses ingestion merge"
-Assert-Contains $pageSource "buildBrainMemoryIngestionPlan" "Brain page builds ingestion plan"
-if (-not ($pageSource.Contains("Seed real memory") -or $pageSource.Contains("Ingest project memory"))) {
-  throw "[FAIL] Brain page missing Seed real memory or Ingest project memory action"
-}
-Write-Host "[PASS] Brain page exposes memory ingestion action"
-Assert-Contains $pageSource "saveBrainGraph(result.graph)" "Brain page persists through existing saveBrainGraph path"
-Assert-Contains $pageSource "Skipped" "Brain page reports skipped existing memories"
-Assert-Contains $pageSource "Idempotent merge" "repeated ingestion is described as idempotent"
-Assert-Contains $pageSource "stable source IDs" "repeat-safe stable ID behavior described"
-Assert-Contains $pageSource "data-codexforge-brain-memory-ingestion-panel" "memory source summary panel marker"
-Assert-Contains $pageSource "data-codexforge-brain-readonly-source-safe" "read-only source-safe badge marker"
+Assert-Contains $pageSource 'projectMemoryGraph(memory.entries)' "project visualization reads actual workspace evidence"
+Assert-Contains $pageSource 'readBrainGraph()' "reviewed visualization reads the saved graph"
+Assert-Contains $pageSource 'href="/memory"' "Brain links to the memory review boundary"
+Assert-NotContains $pageSource 'mergeBrainMemoryIngestion(' "inspection does not merge evidence into the reviewed graph"
+Assert-NotContains $pageSource 'saveBrainGraph(' "inspection does not persist the projected graph"
 
 $suiteCount = ([regex]::Matches($allSmokeSource, 'Name\s*=\s*"Brain memory ingestion"')).Count
 if ($suiteCount -ne 1) {

@@ -20,6 +20,7 @@ import {
   PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
   PRIVATE_ALPHA_GROQ_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY,
+  PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_RUNTIME_MODEL_KEYS,
 } from "./private-alpha-types";
@@ -50,6 +51,7 @@ export const PRIVATE_ALPHA_LEGACY_PROVIDER_PREFERENCE = "auto" as const;
 export const PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID = "ollama-local" as const;
 export const PRIVATE_ALPHA_PRODUCTION_PROVIDER_LABEL = "Local Ollama" as const;
 export const PRIVATE_ALPHA_PRODUCTION_MODEL = "gpt-oss:20b" as const;
+export const PRIVATE_ALPHA_OLLAMA_120B_MODEL = "gpt-oss:120b" as const;
 export const PRIVATE_ALPHA_LEGACY_EXECUTION_MODE =
   "locked-until-provider-slice" as const;
 export const PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE =
@@ -109,6 +111,7 @@ type PrivateAlphaResolvedBoundConfiguration = Readonly<{
   providerPreference: "ollama-local" | "groq-cloud";
   modelPreferenceLabel:
     | typeof PRIVATE_ALPHA_PRODUCTION_MODEL
+    | typeof PRIVATE_ALPHA_OLLAMA_120B_MODEL
     | typeof PRIVATE_ALPHA_GROQ_20B_MODEL
     | typeof PRIVATE_ALPHA_GROQ_120B_MODEL;
   executionMode:
@@ -217,6 +220,16 @@ export function resolvePrivateAlphaBoundConfiguration(
         modelKey,
         providerPreference: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
         modelPreferenceLabel: PRIVATE_ALPHA_PRODUCTION_MODEL,
+        executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
+        dataBoundary: PRIVATE_ALPHA_LOCAL_DATA_BOUNDARY,
+        cloudDataTransferRequirement: PRIVATE_ALPHA_NOT_REQUIRED_CLOUD_TRANSFER,
+      };
+    case PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY:
+      return {
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey,
+        providerPreference: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        modelPreferenceLabel: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
         executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
         dataBoundary: PRIVATE_ALPHA_LOCAL_DATA_BOUNDARY,
         cloudDataTransferRequirement: PRIVATE_ALPHA_NOT_REQUIRED_CLOUD_TRANSFER,
@@ -811,7 +824,6 @@ export function isPrivateAlphaLocalExecutionConfiguration(
 ): boolean {
   if (
     input.providerPreference !== PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID ||
-    input.modelPreferenceLabel !== PRIVATE_ALPHA_PRODUCTION_MODEL ||
     input.retentionMode !== PRIVATE_ALPHA_RETENTION_MODE ||
     input.executionMode !== PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE
   ) {
@@ -819,7 +831,7 @@ export function isPrivateAlphaLocalExecutionConfiguration(
   }
 
   if (hasNoApprovalBindingFields(input)) {
-    return true;
+    return input.modelPreferenceLabel === PRIVATE_ALPHA_PRODUCTION_MODEL;
   }
 
   if (!hasCompleteApprovalBindingFields(input)) {
@@ -829,7 +841,7 @@ export function isPrivateAlphaLocalExecutionConfiguration(
   const configuration = resolvePrivateAlphaBoundConfiguration(input.modelKey);
   return (
     configuration.providerPreference === PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID &&
-    configuration.modelPreferenceLabel === PRIVATE_ALPHA_PRODUCTION_MODEL &&
+    input.modelPreferenceLabel === configuration.modelPreferenceLabel &&
     configuration.executionMode === PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE &&
     input.bindingVersion === PRIVATE_ALPHA_APPROVAL_BINDING_VERSION &&
     input.dataBoundary === configuration.dataBoundary &&
@@ -913,6 +925,18 @@ export function buildPrivateAlphaRunRequest(
           executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
           bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
           modelKey: PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+          dataBoundary: PRIVATE_ALPHA_LOCAL_DATA_BOUNDARY,
+          cloudDataTransferRequirement: PRIVATE_ALPHA_NOT_REQUIRED_CLOUD_TRANSFER,
+        };
+      case PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY:
+        return {
+          ...commonFields,
+          capability: input.capability,
+          providerPreference: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+          modelPreferenceLabel: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+          executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
+          bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+          modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
           dataBoundary: PRIVATE_ALPHA_LOCAL_DATA_BOUNDARY,
           cloudDataTransferRequirement: PRIVATE_ALPHA_NOT_REQUIRED_CLOUD_TRANSFER,
         };
@@ -1038,6 +1062,21 @@ export function buildPrivateAlphaApprovalScope(input: {
         executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
         bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
         modelKey: PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+        dataBoundary: PRIVATE_ALPHA_LOCAL_DATA_BOUNDARY,
+        cloudDataTransferRequirement: PRIVATE_ALPHA_NOT_REQUIRED_CLOUD_TRANSFER,
+      };
+    case PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY:
+      return {
+        runId: input.runId,
+        capability: input.request.capability,
+        normalizedRequestHash: input.normalizedRequestHash,
+        providerPreference: PRIVATE_ALPHA_PRODUCTION_PROVIDER_ID,
+        modelPreferenceLabel: PRIVATE_ALPHA_OLLAMA_120B_MODEL,
+        maximumOutputTokens: input.request.maximumOutputTokens,
+        retentionMode: input.request.retentionMode,
+        executionMode: PRIVATE_ALPHA_PRODUCTION_EXECUTION_MODE,
+        bindingVersion: PRIVATE_ALPHA_APPROVAL_BINDING_VERSION,
+        modelKey: PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
         dataBoundary: PRIVATE_ALPHA_LOCAL_DATA_BOUNDARY,
         cloudDataTransferRequirement: PRIVATE_ALPHA_NOT_REQUIRED_CLOUD_TRANSFER,
       };

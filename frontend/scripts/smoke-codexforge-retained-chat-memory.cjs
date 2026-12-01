@@ -4,13 +4,14 @@ const assert = require("node:assert/strict");
 const { execFile } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { promisify } = require("node:util");
 const { createTables } = require("./smoke-codexforge-codex-chat-memory.cjs");
 
 const exec = promisify(execFile);
+const projectRoot = fs.realpathSync.native(path.resolve(__dirname, ".."));
+const verificationRoot = path.join(projectRoot, ".codexforge", "verification");
 const binary = "codexforge_creator_filesystem.node";
 const decision = "We decided to keep SQLite for our project.";
 const success = "The SQLite integration tests passed.";
@@ -18,6 +19,13 @@ const failure = "The SQLite migration failed.";
 const privateAside = "Unclassified conversation aside that must stay in Codex.";
 const otherDecision = "We decided to change an unrelated project.";
 const fakeCredential = "sk-" + "X".repeat(30);
+
+function checkedFixture(fixture) {
+  const canonical = fs.realpathSync.native(fixture);
+  assert.equal(path.relative(fixture, canonical), "", "The fixture must not be redirected");
+  assert.match(path.relative(verificationRoot, canonical), /^codexforge-retain-[a-zA-Z0-9]{6}$/);
+  return canonical;
+}
 
 function entriesInDirectory(directory) {
   const files = [];
@@ -32,17 +40,32 @@ function entriesInDirectory(directory) {
 // Each worker loads the real server module after starting with the disposable workspace as cwd.
 async function worker(action, threadId, data) {
   const workspace = process.cwd();
-  const fixture = path.dirname(workspace);
-  assert.equal(path.dirname(fixture), path.resolve(os.tmpdir()));
-  assert.match(path.basename(fixture), /^codexforge-retain-/);
-  assert.equal(path.basename(workspace), "workspace");
-  assert.equal(process.env.CODEX_HOME, path.join(fixture, "home"));
+  const fixture = checkedFixture(path.dirname(workspace));
+  assert.equal(path.relative(path.join(fixture, "workspace"), fs.realpathSync.native(workspace)), "");
+  assert.equal(path.relative(path.join(fixture, "home"), fs.realpathSync.native(process.env.CODEX_HOME)), "");
   const binding = path.join(workspace, ".codexforge", "brain", "development-chat.json");
   if (fs.existsSync(binding)) assert.equal(JSON.parse(fs.readFileSync(binding)).threadId, threadId);
   else assert.equal(action, "read");
-  if (action === "read") {
+  if (action === "read" || action === "first-save") {
+    // Capture the original cause before the public feed translates storage failures into a status.
+    const errors = [];
+    if (action === "first-save") {
+      const archive = require("@/lib/codexforge/brain/learning/retained-chat-memory.server.ts");
+      for (const operation of ["mergeRetainedChatMemory", "readAllRetainedChatMemory"]) {
+        const original = archive[operation];
+        archive[operation] = (...args) => {
+          try { return original(...args); }
+          catch (error) {
+            errors.push(new Error(operation, { cause: error }));
+            throw error;
+          }
+        };
+      }
+    }
     const { readDevelopmentChatMemory } = require("@/lib/codexforge/brain/learning/development-chat.server.ts");
-    return readDevelopmentChatMemory();
+    const feed = await readDevelopmentChatMemory();
+    if (errors.length) throw new AggregateError(errors, "Retained-chat fixture could not save its first report");
+    return feed;
   }
   assert(["merge", "batch"].includes(action));
   const { extractCodexChatMemory } = require("@/lib/codexforge/brain/learning/project-learning.ts");
@@ -105,7 +128,7 @@ async function test(fixture) {
     message(thread, turn, 2, "We decided to store " + fakeCredential + ".");
     message(thread, turn, 3, decision);
     message(thread, turn, 4, success, true);
-    const first = await run();
+    const first = await run("first-save");
     assert.equal(first.developmentChatStatus, "connected");
     assert.deepEqual(new Set(first.result.map(entry => entry.text)), new Set([decision, success]));
     const choice = first.result.find(entry => entry.kind === "decision");
@@ -138,6 +161,22 @@ async function test(fixture) {
       }
     }
     const shared = { id: randomUUID(), turnId: randomUUID(), at: "2026-11-26T12:00:00.000Z", role: "user", text: "We decided to use bounded retries." };
+    const legacy = deleted.result.find(entry => entry.text === success);
+    const commandId = "exec-" + randomUUID();
+    const enriched = { id: legacy.id.split(":")[3], turnId: turn, at: legacy.at, role: "assistant", text: success,
+      checkRuns: [{ id: commandId, terms: ["sqlite", "integration"], passed: true }] };
+    const replayed = await run("merge", [enriched]);
+    assert.equal(replayed.length, deleted.result.length);
+    assert.deepEqual(replayed.find(entry => entry.id === legacy.id), { ...legacy, outcomeRunId: commandId });
+    assert.deepEqual(await run("merge", [enriched]), replayed);
+    const { checkRuns, ...olderCapture } = enriched;
+    assert.deepEqual(await run("merge", [olderCapture]), replayed, "An older capture downgraded execution provenance");
+    const counted = { executionId: commandId, threadId: thread, turnId: turn, at: legacy.at,
+      check: "tests/sqlite-integration.test.js", passedAssertions: 37 };
+    const countedReplay = await run("merge", [{ ...enriched, countedRuns: [counted] }]);
+    assert.deepEqual(countedReplay.find(entry => entry.id === legacy.id), { ...legacy, outcomeRunId: commandId, countedRuns: [counted] });
+    assert.deepEqual(await run("merge", [enriched]), countedReplay, "A partial capture must preserve the measured count");
+    assert.deepEqual((await run()).result, countedReplay, "Counted execution must survive source chat deletion and restart");
     const distinct = Array.from({ length: 6 }, (_, i) => ({
       ...shared, id: randomUUID(), turnId: randomUUID(), text: `We decided to keep fixture decision ${i}.`,
     }));
@@ -177,16 +216,59 @@ async function test(fixture) {
     await assert.rejects(() => run("merge", [shared]));
     assert(!fs.existsSync(firstPage), "A writer filled a missing historical page");
     fs.renameSync(heldPage, firstPage);
+    const directory = path.dirname(firstPage);
+    const nextPage = 1 + Math.max(...fs.readdirSync(directory).map(name => parseInt(name, 10)));
+    const correctedPage = path.join(directory, nextPage + ".json");
+    const emptyPage = { version: 1, threadId: thread, page: nextPage, entries: [] };
+    fs.writeFileSync(correctedPage, JSON.stringify(emptyPage));
+    assert.equal((await run()).developmentChatStatus, "storage-error");
+    const correction = { ...emptyPage, version: 2, correction: "discarded-non-evidence" };
+    fs.writeFileSync(correctedPage, JSON.stringify(correction));
+    assert.deepEqual((await run()).result, paged);
+    const echo = { ...shared, role: "assistant", id: randomUUID(), text: "The archive checksum tests passed." };
+    const { retainedOutcomeCopyDigest } = require("@/lib/codexforge/brain/learning/retained-chat-memory.server");
+    const digest = retainedOutcomeCopyDigest({
+      id: `codex-chat:${thread}:assistant:${echo.id}:0`, kind: "worked", text: echo.text,
+    });
+    fs.writeFileSync(correctedPage, JSON.stringify({ ...correction, outcomeCopies: [digest] }));
+    const replay = await run("merge", [{ ...echo, text: "Another sentence. " + echo.text }]);
+    assert.deepEqual(replay, paged, "Replaying a corrected recap at another clause index reintroduced it");
+    const later = await run("merge", [{ ...echo, id: randomUUID(), turnId: randomUUID() }]);
+    assert.equal(later.length, paged.length + 1, "A correction suppressed a new report in another message");
+    const mixedPage = path.join(directory, nextPage + 1 + ".json");
+    const surviving = JSON.parse(fs.readFileSync(mixedPage, "utf8"));
+    fs.writeFileSync(mixedPage, JSON.stringify({ ...surviving, correction: correction.correction, outcomeCopies: [digest] }));
+    fs.writeFileSync(correctedPage, JSON.stringify(correction));
+    assert.deepEqual(await run("merge", [echo]), later, "A partial correction lost the true run or restored its echo");
+    const subsequent = { ...shared, id: randomUUID(), text: "We decided to archive project snapshots." };
+    const afterCorrection = await run("merge", [subsequent]);
+    assert.equal(afterCorrection.length, later.length + 1);
+    assert(afterCorrection.some(entry => entry.text === subsequent.text));
+    const originalExit = { ...shared, role: "assistant", id: randomUUID(), text: "The suite exited with code 1.",
+      checkRuns: [{ id: "exec-" + randomUUID(), terms: ["retained", "chat", "memory"], passed: false, exitCode: 1 }] };
+    const withSubject = await run("merge", [originalExit]);
+    const failureReport = withSubject.find(entry => entry.outcomeRunId === originalExit.checkRuns[0].id);
+    assert.equal(failureReport.outcomeRunSubject, "retained chat memory");
+    // Simulate an existing archive written before check names accompanied generic exits.
+    const latestPage = fs.readdirSync(directory).filter(file => /^\d+\.json$/.test(file))
+      .sort((a, b) => parseInt(b, 10) - parseInt(a, 10))[0];
+    const latestPath = path.join(directory, latestPage);
+    const legacyPage = JSON.parse(fs.readFileSync(latestPath, "utf8"));
+    assert.deepEqual(legacyPage.entries, [failureReport]);
+    delete legacyPage.entries[0].outcomeRunSubject;
+    fs.writeFileSync(latestPath, JSON.stringify(legacyPage));
+    assert.deepEqual(await run("merge", [originalExit]), withSubject, "Replaying the matching receipt should preserve the original report ID");
+    assert.deepEqual(await run("merge", [originalExit]), withSubject, "Repeated receipt enrichment should be idempotent");
     fs.unlinkSync(binding);
     const disconnected = await run();
     assert.equal(disconnected.developmentChatStatus, "retained");
-    assert.deepEqual(disconnected.result, paged, "Disconnecting the source erased saved memories");
+    assert.deepEqual(disconnected.result, withSubject, "Disconnecting the source erased saved memories");
     const page = entriesInDirectory(brain)[0];
     const goodBytes = fs.readFileSync(page);
     fs.writeFileSync(page, Buffer.from("incomplete fixture page"));
     assert.equal((await run()).developmentChatStatus, "storage-error");
     fs.writeFileSync(page, goodBytes);
-    assert.deepEqual((await run()).result, paged, "Restored storage was not recovered");
+    assert.deepEqual((await run()).result, withSubject, "Restored storage was not recovered");
     console.log("PASS multi-page archive survives disconnect, reports storage errors and recovers after repair");
   } finally {
     history.close();
@@ -199,12 +281,13 @@ async function main() {
     process.stdout.write(JSON.stringify(await worker(...process.argv.slice(3))));
     return;
   }
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "codexforge-retain-"));
+  fs.mkdirSync(verificationRoot, { recursive: true });
+  assert.equal(path.relative(verificationRoot, fs.realpathSync.native(verificationRoot)), "");
+  const fixture = fs.mkdtempSync(path.join(verificationRoot, "codexforge-retain-"));
   try {
-    await test(fixture);
+    await test(checkedFixture(fixture));
   } finally {
-    assert.equal(path.dirname(fixture), path.resolve(os.tmpdir()));
-    fs.rmSync(fixture, { recursive: true, force: true });
+    fs.rmSync(checkedFixture(fixture), { recursive: true, force: true });
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

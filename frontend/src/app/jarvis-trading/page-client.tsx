@@ -22,6 +22,7 @@ export default function JarvisTradingWorkspacePageClient({ conversationId }: { c
           },
         }}
         secondaryActions={[
+          { label: "Open offline simulator", href: "/jarvis-trading/simulator" },
           { label: "Review Audit", href: "/jarvis-audit" },
           { label: "Review Safety", href: "/jarvis-safety" },
         ]}

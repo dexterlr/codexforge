@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { buildCodexForgeFilesContext } from "@/lib/codexforge/files/file-context";
+import { buildCodexForgeWorkspaceSummary } from "@/lib/codexforge/files/server/project-files";
 import VideoProjectsPageClient from "./page-client";
 
 export const metadata: Metadata = {
@@ -8,14 +8,10 @@ export const metadata: Metadata = {
 };
 
 export default async function VideoProjectsPage() {
-  const context = await buildCodexForgeFilesContext({ limit: 1 });
+  const workspace = await buildCodexForgeWorkspaceSummary();
   return (
     <VideoProjectsPageClient
-      workspace={{
-        root: context.summary.root,
-        fileCount: context.summary.totalFiles,
-        selectedFile: context.selectedFile?.path ?? null,
-      }}
+      workspace={workspace}
     />
   );
 }

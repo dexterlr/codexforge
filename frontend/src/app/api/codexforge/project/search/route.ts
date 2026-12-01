@@ -57,7 +57,7 @@ function looksBinary(buffer: Buffer): boolean {
 }
 
 function parseMaxResults(url: URL): number {
-  const value = Number(url.searchParams.get("maxResults"));
+  const value = Number(url.searchParams.get("maxResults") ?? 80);
   if (!Number.isFinite(value)) return 80;
   return Math.max(1, Math.min(Math.floor(value), MAX_RESULTS));
 }

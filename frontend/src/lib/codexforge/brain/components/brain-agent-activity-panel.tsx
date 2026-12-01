@@ -18,7 +18,7 @@ export function BrainAgentActivityPanel() {
     <section data-codexforge-brain-agent-activity style={panelStyle}>
       <div>
         <div style={eyebrowStyle}>Agent runtime</div>
-        <h2 style={titleStyle}>Read-only activity lanes</h2>
+        <h2 style={titleStyle}>Registered agent roles</h2>
       </div>
       <div style={laneGridStyle}>
         <Lane title="Primary lane" profiles={primary} />
@@ -31,7 +31,7 @@ export function BrainAgentActivityPanel() {
         schema drift, graph mutation safety, external access risk.
       </div>
       <div style={safeStyle}>
-        Approval-safe positioning: this panel displays registry profiles only and never triggers execution.
+        These roles come from the local agent registry. Activity telemetry is unavailable.
       </div>
     </section>
   );

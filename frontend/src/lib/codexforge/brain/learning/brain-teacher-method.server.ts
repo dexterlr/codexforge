@@ -1,0 +1,103 @@
+import "server-only";
+import { createHash, randomUUID } from "node:crypto";
+import { readCompletedChatGPTReview } from "../../chatgpt/review-receipts.server";
+import { resolveJarvisCreatorRuntimeIdentity } from "../../jarvis-chat/jarvis-creator-runtime-identity.server";
+import { openBrainDataRoot } from "./brain-storage.server";
+
+export function fingerprint(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+export function halfOpenTask(text: string) {
+  return /\bhalf[- ]open\b/iu.test(text) && /\b(?:intervals?|meetings?|bookings?|slots?)\b/iu.test(text) &&
+    /\b(?:overlaps?|overlapping|conflicts?|collide)\b/iu.test(text) &&
+    !/\b(?:not half[- ]open|closed|inclusive|empty|mixed|zero[- ](?:length|duration)|recurring|time\s?zones?)\b/iu.test(text);
+}
+
+const endpoints = ["a.start", "a.end", "b.start", "b.end"];
+const condition = String.raw`([ab]\.(?:start|end))\s*(<=|>=|<|>)\s*([ab]\.(?:start|end))`;
+const rule = new RegExp("^\\s*(?:method\\s*:\\s*)?(?:(?:two |the )?(?:nonempty |non-empty )?(?:half[- ]open )?intervals? )?overlap(?:s)? " +
+  "(?:if and only if|iff|when|if)\\s+" + condition + "\\s*(?:and|&&)\\s*" + condition +
+  "[.!]?\\s*(?:\\n\\s*check\\s*:[^\\n]{1,420})?\\s*$", "iu");
+
+/** Check the teacher's own predicate, never evaluate teacher-supplied code. Four positions
+ * cover every endpoint ordering and tie for two nonempty half-open intervals. */
+function checkIntervalPredicate(method: string) {
+  const match = rule.exec(method.trim());
+  if (!match) return;
+  const comparison = (index: number, times: number[]) => {
+    const x = times[endpoints.indexOf(match[index].toLowerCase())];
+    const y = times[endpoints.indexOf(match[index + 2].toLowerCase())];
+    switch (match[index + 1]) {
+      case "<": return x < y;
+      case "<=": return x <= y;
+      case ">": return x > y;
+      default: return x >= y;
+    }
+  };
+  for (let a = 0; a < 3; a++) for (let endA = a + 1; endA < 4; endA++) {
+    for (let b = 0; b < 3; b++) for (let endB = b + 1; endB < 4; endB++) {
+      const times = [a, endA, b, endB];
+      if ((comparison(1, times) && comparison(4, times)) !== (Math.max(a, b) < Math.min(endA, endB))) return;
+    }
+  }
+  // Only the tested expression is promoted. A free-text "Check" remains in the private receipt.
+  return match.slice(1, 4).join(" ") + " and " + match.slice(4, 7).join(" ");
+}
+
+function directory() {
+  const { testSuffix } = resolveJarvisCreatorRuntimeIdentity();
+  return [".codexforge", ...(testSuffix ? ["brain-tests", testSuffix] : ["brain"]), "verified-lessons", "teacher-methods"];
+}
+
+function completed(receiptId: string) {
+  const ids = receiptId.split("/");
+  return ids.length === 2 ? readCompletedChatGPTReview(ids[0], ids[1]) : null;
+}
+
+type Saved = { version: 1; receiptId: string; responseDigest: string; evidenceKey: string };
+export type TeacherInput = { question: string; method: string; receiptId: string; evidenceKey: string };
+export type TeacherStatus = { status: "verified" | "provisional" | "rejected"; reason: string };
+
+/** A provisional pointer (no question or review text) retains provenance in the original account's receipt. */
+export function recordTeacherCheck(input: TeacherInput, currentKey: string, allowInterval: boolean): TeacherStatus {
+  const review = completed(input.receiptId);
+  if (!review || review.text !== input.method || !/^[a-f0-9]{64}$/u.test(input.evidenceKey)) {
+    return { status: "rejected", reason: "A matching completed review and evidence key are required." };
+  }
+  const fresh = input.evidenceKey === currentKey;
+  const predicate = fresh && allowInterval && checkIntervalPredicate(review.text);
+  const record: Saved = { version: 1, receiptId: input.receiptId, responseDigest: fingerprint(review.text), evidenceKey: input.evidenceKey };
+  const root = openBrainDataRoot(directory(), "persistent");
+  try {
+    const folder = [predicate ? "checked-interval-v1" : "provisional", input.evidenceKey];
+    root.ensureDirectory(folder);
+    const file = [...folder, fingerprint(record) + ".json"];
+    const bytes = Buffer.from(JSON.stringify(record));
+    try { root.writeAtomicExclusive(file, randomUUID() + ".tmp", bytes); }
+    catch (error) {
+      if (!["already_exists", "conflict"].includes((error as NodeJS.ErrnoException)?.code ?? "") ||
+          !root.readFile(file, 2048).equals(bytes)) throw error;
+    }
+  } finally { root.close(); }
+  if (predicate) return { status: "verified", reason: "The interval predicate agreed with all 36 endpoint cases." };
+  return { status: "provisional", reason: fresh ? "No independent check verified a reusable method for this scope." : "The supporting evidence changed." };
+}
+
+export function readCheckedIntervalMethod(evidenceKey: string) {
+  let root;
+  try { root = openBrainDataRoot([...directory(), "checked-interval-v1", evidenceKey], "existing"); }
+  catch (error) { if ((error as NodeJS.ErrnoException)?.code === "not_found") return; throw error; }
+  try {
+    for (const file of root.listDirectory([]).sort()) {
+      if (!/^[a-f0-9]{64}\.json$/u.test(file)) continue;
+      const record: Saved = JSON.parse(root.readFile([file], 2048).toString("utf8"));
+      if (record?.version !== 1 || fingerprint(record) + ".json" !== file || record.evidenceKey !== evidenceKey) continue;
+      const review = completed(record.receiptId);
+      if (!review || fingerprint(review.text) !== record.responseDigest) continue;
+      const predicate = checkIntervalPredicate(review.text);
+      if (predicate) return "For two nonempty half-open intervals in the same time coordinate system, test " + predicate +
+        ". Touching endpoints do not overlap. Checked locally against all 36 endpoint cases. Teacher receipt " + record.receiptId + ".";
+    }
+  } finally { root.close(); }
+}

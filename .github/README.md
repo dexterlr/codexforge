@@ -25,7 +25,7 @@ Ask which file format a project chose. Brain can find the decision and its recor
 | [Trading Research](../frontend/src/app/jarvis-trading) | Review market observations, develop a question in Trader Builder and try it in the paper-trading workspace. |
 | [Work Assistant](../frontend/src/app/work-assistant) | Turn work notes into drafts and follow up in the same conversation. |
 
-**Animation Studio** is a companion application with its own launcher and release cycle. Its scene-planning workflow reopens saved dialogue and identifies the next untreated requirement in a scene.
+[**Animation Studio**](https://github.com/dexterlr/codexforge/tree/animation-studio-phase0/frontend/src/app/animation-studio) is a companion application with its own launcher and release cycle. Its scene-planning workflow reopens saved dialogue and identifies the next untreated requirement in a scene.
 
 ## What the local tests showed
 

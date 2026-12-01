@@ -1,3 +1,4 @@
+import { isGmailMessageSource, type GmailMessageSource } from "../work-email/work-email-types";
 import {
   JARVIS_CHAT_AUDIT_EVENT_TYPES,
   JARVIS_CHAT_CONVERSATION_STATES,
@@ -9,7 +10,7 @@ import {
 } from "./jarvis-chat-types";
 
 export const JARVIS_CHAT_MAX_CONVERSATIONS = 64;
-export const JARVIS_CHAT_MAX_TURNS = 8;
+export const JARVIS_CHAT_MAX_TURNS = 32;
 export const JARVIS_CHAT_MAX_CONTEXT_MESSAGES = 12;
 export const JARVIS_CHAT_MAX_CONTEXT_CHARACTERS = 4_800;
 export const JARVIS_CHAT_MAX_USER_MESSAGE_CHARACTERS = 2_000;
@@ -20,9 +21,9 @@ export const JARVIS_CHAT_MAX_PROVIDER_REQUEST_BYTES = 16_384;
 export const JARVIS_CHAT_MAX_TITLE_CHARACTERS = 80;
 export const JARVIS_CHAT_MAX_FAILURE_MESSAGE_CHARACTERS = 240;
 export const JARVIS_CHAT_MAX_CANCELLATION_REASON_CHARACTERS = 240;
-export const JARVIS_CHAT_MAX_AUDIT_EVENTS = 96;
-export const JARVIS_CHAT_MAX_IDEMPOTENCY_RECORDS = 64;
-export const JARVIS_CHAT_MAX_REVISIONS = 256;
+export const JARVIS_CHAT_MAX_AUDIT_EVENTS = JARVIS_CHAT_MAX_TURNS * 12;
+export const JARVIS_CHAT_MAX_IDEMPOTENCY_RECORDS = JARVIS_CHAT_MAX_TURNS * 8;
+export const JARVIS_CHAT_MAX_REVISIONS = JARVIS_CHAT_MAX_TURNS * 32;
 export const JARVIS_CHAT_MAX_RECORD_BYTES = 1_048_576;
 export const JARVIS_CHAT_MAX_HTTP_BODY_BYTES = 16_384;
 export const JARVIS_CHAT_MIN_IDEMPOTENCY_KEY_CHARACTERS = 16;
@@ -111,17 +112,50 @@ export function validateJarvisChatExpectedRevision(value: unknown): number {
   return value as number;
 }
 
+function optionalGmailSource(input: Record<string, unknown>): { gmailSource?: GmailMessageSource } {
+  if (!("gmailSource" in input)) return {};
+  if (!isGmailMessageSource(input.gmailSource)) {
+    throw new JarvisChatPolicyError(400, "invalid_request", "The Gmail source reference is invalid.");
+  }
+  return { gmailSource: input.gmailSource };
+}
+
+function optionalBrainMode(
+  input: Record<string, unknown>
+): { brainMode?: "off" | "on" } {
+  if (!("brainMode" in input)) return {};
+  if (input.brainMode !== "off" && input.brainMode !== "on") {
+    throw new JarvisChatPolicyError(
+      400,
+      "invalid_request",
+      "Choose whether Brain routing is on or off for this turn."
+    );
+  }
+  return { brainMode: input.brainMode };
+}
+
 export function validateJarvisChatCreateInput(
   value: unknown
 ): JarvisChatCreateConversationInput {
-  if (!isRecord(value) || !hasExactKeys(value, ["message"])) {
+  if (
+    !isRecord(value) ||
+    !hasExactKeys(value, [
+      "message",
+      ...("gmailSource" in value ? ["gmailSource"] : []),
+      ...("brainMode" in value ? ["brainMode"] : []),
+    ])
+  ) {
     throw new JarvisChatPolicyError(
       400,
       "invalid_request",
       "Jarvis chat create request has an invalid shape."
     );
   }
-  return { message: normalizeJarvisChatUserMessage(value.message) };
+  return {
+    message: normalizeJarvisChatUserMessage(value.message),
+    ...optionalGmailSource(value),
+    ...optionalBrainMode(value),
+  };
 }
 
 export function validateJarvisChatActionInput(
@@ -139,14 +173,23 @@ export function validateJarvisChatActionInput(
   );
   switch (value.action) {
     case "append-turn":
-      if (!hasExactKeys(value, ["action", "expectedRevision", "message", "contextMode"]) || !isJarvisChatContextMode(value.contextMode)) {
+      if (!hasExactKeys(value, [
+        "action",
+        "expectedRevision",
+        "message",
+        "contextMode",
+        ...("gmailSource" in value ? ["gmailSource"] : []),
+        ...("brainMode" in value ? ["brainMode"] : []),
+      ]) || !isJarvisChatContextMode(value.contextMode)) {
         break;
       }
       return {
         action: "append-turn",
         expectedRevision,
         message: normalizeJarvisChatUserMessage(value.message),
+        ...optionalGmailSource(value),
         contextMode: value.contextMode,
+        ...optionalBrainMode(value),
       };
     case "approve-turn":
     case "execute-turn":

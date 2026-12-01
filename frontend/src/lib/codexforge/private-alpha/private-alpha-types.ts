@@ -9,12 +9,15 @@ export const PRIVATE_ALPHA_IDEMPOTENCY_PUBLICATION_PHASES = [
 
 export const PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY =
   "ollama-local::gpt-oss:20b" as const;
+export const PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY =
+  "ollama-local::gpt-oss:120b" as const;
 export const PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY =
   "groq-cloud::openai/gpt-oss-20b" as const;
 export const PRIVATE_ALPHA_GROQ_120B_RUNTIME_MODEL_KEY =
   "groq-cloud::openai/gpt-oss-120b" as const;
 export const PRIVATE_ALPHA_RUNTIME_MODEL_KEYS = [
   PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+  PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_GROQ_120B_RUNTIME_MODEL_KEY,
 ] as const;
@@ -225,6 +228,17 @@ export type PrivateAlphaBoundLocalRunRequest = PrivateAlphaRunRequestCommon &
     cloudDataTransferRequirement: "not-required";
   }>;
 
+export type PrivateAlphaBoundLocal120bRunRequest = PrivateAlphaRunRequestCommon &
+  Readonly<{
+    providerPreference: "ollama-local";
+    modelPreferenceLabel: "gpt-oss:120b";
+    executionMode: "manual-approved-local-provider";
+    bindingVersion: typeof PRIVATE_ALPHA_APPROVAL_BINDING_VERSION;
+    modelKey: typeof PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY;
+    dataBoundary: "local-machine";
+    cloudDataTransferRequirement: "not-required";
+  }>;
+
 export type PrivateAlphaBoundGroq20bRunRequest = PrivateAlphaRunRequestCommon &
   Readonly<{
     capability: "text";
@@ -253,6 +267,7 @@ export type PrivateAlphaRunRequest =
   | PrivateAlphaLegacyRunRequest
   | PrivateAlphaUnboundLocalRunRequest
   | PrivateAlphaBoundLocalRunRequest
+  | PrivateAlphaBoundLocal120bRunRequest
   | PrivateAlphaBoundGroq20bRunRequest
   | PrivateAlphaBoundGroq120bRunRequest;
 
@@ -280,6 +295,18 @@ export type PrivateAlphaBoundLocalApprovalScope = PrivateAlphaApprovalScopeCommo
     dataBoundary: "local-machine";
     cloudDataTransferRequirement: "not-required";
   }>;
+
+export type PrivateAlphaBoundLocal120bApprovalScope =
+  PrivateAlphaApprovalScopeCommon &
+    Readonly<{
+      providerPreference: "ollama-local";
+      modelPreferenceLabel: "gpt-oss:120b";
+      executionMode: "manual-approved-local-provider";
+      bindingVersion: typeof PRIVATE_ALPHA_APPROVAL_BINDING_VERSION;
+      modelKey: typeof PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY;
+      dataBoundary: "local-machine";
+      cloudDataTransferRequirement: "not-required";
+    }>;
 
 export type PrivateAlphaBoundGroq20bApprovalScope =
   PrivateAlphaApprovalScopeCommon &
@@ -311,6 +338,7 @@ export type PrivateAlphaApprovalScope =
   | PrivateAlphaLegacyApprovalScope
   | PrivateAlphaUnboundLocalApprovalScope
   | PrivateAlphaBoundLocalApprovalScope
+  | PrivateAlphaBoundLocal120bApprovalScope
   | PrivateAlphaBoundGroq20bApprovalScope
   | PrivateAlphaBoundGroq120bApprovalScope;
 
@@ -395,13 +423,29 @@ type PrivateAlphaExecutionRecordCommon = Readonly<{
   responseStatus: 200 | 409 | 500 | 503 | 504 | null;
 }>;
 
-export type PrivateAlphaLocalExecutionRecord = PrivateAlphaExecutionRecordCommon &
+export type PrivateAlphaLocal20bExecutionRecord = PrivateAlphaExecutionRecordCommon &
   Readonly<{
     provider: "ollama-local";
     model: "gpt-oss:20b";
     errorCode: PrivateAlphaLocalExecutionErrorCode | null;
     safeErrorMessage: string | null;
   }>;
+
+export type PrivateAlphaLocal120bExecutionRecord =
+  PrivateAlphaExecutionRecordCommon &
+    Readonly<{
+      provider: "ollama-local";
+      model: "gpt-oss:120b";
+      bindingVersion: typeof PRIVATE_ALPHA_APPROVAL_BINDING_VERSION;
+      modelKey: typeof PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY;
+      dataBoundary: "local-machine";
+      errorCode: PrivateAlphaLocalExecutionErrorCode | null;
+      safeErrorMessage: string | null;
+    }>;
+
+export type PrivateAlphaLocalExecutionRecord =
+  | PrivateAlphaLocal20bExecutionRecord
+  | PrivateAlphaLocal120bExecutionRecord;
 
 export type PrivateAlphaGroq20bExecutionRecord =
   PrivateAlphaExecutionRecordCommon &

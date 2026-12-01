@@ -21,15 +21,18 @@ import type {
   CodexForgeModelKey,
   CodexForgeModelRuntimeSnapshot,
 } from "../model-routing/model-routing-types";
+import { resolvePrivateAlphaLocalModelSelection } from "./private-alpha-local-models";
 export {
   PRIVATE_ALPHA_GROQ_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
+  PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_RUNTIME_MODEL_KEYS,
 } from "./private-alpha-types";
 import {
   PRIVATE_ALPHA_GROQ_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY,
+  PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY,
   PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY,
 } from "./private-alpha-types";
 
@@ -129,8 +132,10 @@ export function createPrivateAlphaProviderAdapterForModelKey(
 ): PrivateAlphaProviderAdapter {
   switch (modelKey) {
     case PRIVATE_ALPHA_OLLAMA_RUNTIME_MODEL_KEY:
+    case PRIVATE_ALPHA_OLLAMA_120B_RUNTIME_MODEL_KEY:
       return createPrivateAlphaOllamaProviderAdapter({
         ollamaClient: options?.ollamaClient,
+        selection: resolvePrivateAlphaLocalModelSelection(modelKey),
       });
     case PRIVATE_ALPHA_GROQ_20B_RUNTIME_MODEL_KEY:
       return createPrivateAlphaGroqProviderAdapter({

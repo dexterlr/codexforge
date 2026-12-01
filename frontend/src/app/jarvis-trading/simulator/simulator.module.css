@@ -1,0 +1,52 @@
+.page { max-width: 960px; margin: 0 auto; padding: clamp(20px, 5vw, 52px) 20px; color: #e8f3fa; }
+.page > a { color: #86e8dc; }
+.page h1 { margin: 20px 0 8px; font-size: clamp(28px, 5vw, 44px); }
+.page h2 { margin: 0; font-size: 1.2rem; }
+.page p { line-height: 1.55; }
+.card { margin-top: 16px; padding: clamp(16px, 3vw, 24px); border: 1px solid #304656; border-radius: 12px; background: #0b1928; }
+.figures { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 0; }
+.figures dt { color: #abc4cf; }
+.figures dd { margin: 3px 0 0; font-size: 1.3rem; font-weight: 650; }
+.row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0 18px; }
+.page label { display: grid; width: fit-content; gap: 5px; }
+.page input, .page button { min-height: 44px; border: 1px solid #48616f; border-radius: 8px; padding: 8px 12px; background: #132736; color: inherit; font: inherit; }
+.page input { width: 9rem; }
+.sizeMode { border: 0; margin: 0 0 12px; padding: 0; }
+.sizeMode legend { padding: 0; }
+.sizeMode label { display: inline-flex; align-items: center; margin-right: 1rem; min-height: 44px; cursor: pointer; }
+.sizeMode input[type="radio"] { width: 1rem; min-height: auto; margin: 0 2px 0 0; accent-color: #5eead4; }
+.page .fileLabel { margin: 1rem 0; max-width: 100%; }
+.page input[type="file"] { width: 100%; max-width: 24rem; }
+.page button { cursor: pointer; }
+.page .primary { background: #5eead4; color: #052025; font-weight: 700; }
+.page button:disabled { opacity: .55; cursor: default; }
+.page :focus-visible { outline: 2px solid #90ffed; outline-offset: 3px; }
+.scroll { container-type: inline-size; overflow-x: auto; }
+.page table { width: 100%; border-collapse: collapse; margin-top: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.page th, .page td { padding: 9px 8px; text-align: right; border-bottom: 1px solid #304656; }
+.page th:first-child, .page td:first-child { text-align: left; }
+.card p, .card li { overflow-wrap: anywhere; }
+
+@container (max-width: 44rem) {
+  .scroll table { display: block; white-space: normal; }
+  .scroll thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .scroll tbody { display: grid; gap: 16px; }
+  .scroll tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 16px;
+    padding: 12px;
+    border: 1px solid #304656;
+    border-radius: 8px;
+  }
+  .scroll td { padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  .scroll td[data-label]::before {
+    display: block;
+    content: attr(data-label) / "";
+    color: #abc4cf;
+    font-size: .9375rem;
+    line-height: 1.5;
+  }
+  .scroll td:last-child { grid-column: 1 / -1; }
+  .scroll td:last-child:empty { display: none; }
+}

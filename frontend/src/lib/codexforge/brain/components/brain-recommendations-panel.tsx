@@ -4,12 +4,6 @@ import { useMemo, useState, type CSSProperties } from "react";
 import type { CodexForgeBrainGraph } from "@/lib/codexforge/brain/graph";
 import {
   buildKnowledgeTopology,
-  buildRecommendationFixtureAgents,
-  buildRecommendationFixtureContext,
-  buildRecommendationFixtureEvents,
-  buildRecommendationFixtureGraph,
-  buildRecommendationFixtureMemory,
-  buildRecommendationFixtureTopology,
   buildRuntimeRecommendations,
   summarizeRuntimeRecommendations,
   type CodexForgeBrainPanelDataAdapterResult,
@@ -21,7 +15,7 @@ import { BrainReadOnlyBadge, BrainSectionHeader } from "./ui";
 import { BrainLiveDataBoundary } from "./brain-live-data-boundary";
 
 type BrainRecommendationsPanelProps = {
-  graph?: CodexForgeBrainGraph;
+  graph: CodexForgeBrainGraph;
   panelData?: CodexForgeBrainPanelDataAdapterResult;
 };
 
@@ -30,27 +24,15 @@ export function BrainRecommendationsPanel({
   panelData,
 }: BrainRecommendationsPanelProps) {
   const { recommendations, summary } = useMemo(() => {
-    const useFixture = !graph || graph.nodes.length === 0;
-    const sourceGraph = useFixture ? buildRecommendationFixtureGraph() : graph;
-    const events = useFixture ? buildRecommendationFixtureEvents() : [];
-    const cognitiveMemory = useFixture ? buildRecommendationFixtureMemory() : undefined;
-    const predictiveContext = useFixture ? buildRecommendationFixtureContext() : undefined;
-    const semanticTopology = useFixture
-      ? buildRecommendationFixtureTopology()
-      : buildKnowledgeTopology({ graph: sourceGraph, events });
     const recommendations = buildRuntimeRecommendations({
-      graph: sourceGraph,
-      events,
-      cognitiveMemory,
-      predictiveContext,
-      semanticTopology,
-      agents: useFixture ? buildRecommendationFixtureAgents() : undefined,
-      now: sourceGraph.meta.updatedAt,
+      graph,
+      semanticTopology: buildKnowledgeTopology({ graph, now: graph.meta.updatedAt }),
+      now: graph.meta.updatedAt,
       limit: 12,
-    });
+    }).filter(item => item.evidence.some(evidence => evidence.source !== "fixture"));
     return {
       recommendations,
-      summary: summarizeRuntimeRecommendations(recommendations, sourceGraph.meta.updatedAt),
+      summary: summarizeRuntimeRecommendations(recommendations, graph.meta.updatedAt),
     };
   }, [graph]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -64,11 +46,11 @@ export function BrainRecommendationsPanel({
     >
       <BrainSectionHeader
         eyebrow="Runtime recommendations"
-        title="Recommended next attention"
-        description="Deterministic advisory signals only; actions remain outside this panel."
+        title="Recommendations"
+        description="Suggestions are ranked from the selected graph. Choose one to inspect its evidence."
         status={
           <div style={statusRowStyle}>
-            <BrainLiveDataBoundary panelId="recommendations" panelData={panelData} />
+            <BrainLiveDataBoundary panelId="recommendations" panelData={panelData} source={panelData?.source ?? "live"} status={panelData?.status ?? "ready"} />
             <BrainReadOnlyBadge label="read-only advisory" />
           </div>
         }

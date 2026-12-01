@@ -805,7 +805,7 @@ const JARVIS_UNIFIED_PRODUCT_PRIMARY_ROUTE_INPUTS = [
     group: "Creative",
     commandDeckRole: "workspace",
     description:
-      "Static Website/Browser App v0 uses one exact local Ollama model, separate approval and execution, strict validation, isolated atomic files, sandbox preview, one repair, and manifest or individual-file export. No backend or deployment.",
+      "Create a static site, review its local preview and export the files.",
   },
   {
     id: "jarvis-avatar",

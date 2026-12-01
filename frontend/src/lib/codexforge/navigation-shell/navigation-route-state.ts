@@ -16,12 +16,15 @@ export function detectCodexForgeActiveRoute(
   routes: readonly CodexForgeNavigationRoute[]
 ): CodexForgeNavigationRoute {
   const normalized = normalizePath(pathname);
-  const active = routes.find((route) => {
-    if (route.href === "/") return normalized === "/";
-    return normalized === route.href || normalized.startsWith(`${route.href}/`);
-  });
+  let parent: CodexForgeNavigationRoute | undefined;
+  for (const route of routes) {
+    if (normalized === route.href) return route;
+    if (route.href !== "/" && route.href.length > (parent?.href.length ?? 0) && normalized.startsWith(`${route.href}/`)) {
+      parent = route;
+    }
+  }
 
-  return active ?? routes[0] ?? {
+  return parent ?? routes[0] ?? {
     id: "home",
     href: "/",
     label: "Operator Home Dashboard",

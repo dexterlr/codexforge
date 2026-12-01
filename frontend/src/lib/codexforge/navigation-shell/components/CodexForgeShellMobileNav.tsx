@@ -63,65 +63,69 @@ export function CodexForgeShellMobileNav({
 }
 
 const details: CSSProperties = {
-  border: "1px solid rgba(148,163,184,0.14)",
-  background: "rgba(255,255,255,0.035)",
-  borderRadius: 8,
-  color: "#f8fafc",
+  border: "1px solid var(--shell-edge)",
+  background: "var(--shell-surface)",
+  borderRadius: "var(--shell-radius)",
+  color: "var(--shell-ink)",
   minWidth: 0,
-  padding: 10,
 };
 
 const summary: CSSProperties = {
   cursor: "pointer",
-  fontSize: 12,
-  fontWeight: 900,
-  lineHeight: 1.25,
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 650,
+  lineHeight: 1.4,
+  minHeight: "var(--shell-target-size)",
+  overflowWrap: "anywhere",
+  padding: "11px 13px",
 };
 
 const nav: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
+  display: "grid",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
   gap: 6,
-  marginTop: 10,
+  margin: "0 8px 8px",
   minWidth: 0,
 };
 
 const linkBase: CSSProperties = {
-  borderRadius: 8,
-  fontSize: 12,
-  fontWeight: 820,
-  lineHeight: 1.2,
+  alignItems: "center",
+  borderRadius: 10,
+  display: "flex",
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 600,
+  lineHeight: 1.35,
   maxWidth: "100%",
+  minHeight: "var(--shell-target-size)",
   minWidth: 0,
   overflowWrap: "anywhere",
-  padding: "7px 9px",
+  padding: "8px 11px",
   textDecoration: "none",
 };
 
 const link: CSSProperties = {
   ...linkBase,
-  border: "1px solid rgba(148,163,184,0.13)",
-  color: "#cbd5e1",
+  background: "var(--shell-surface-raised)",
+  border: "1px solid var(--shell-edge)",
+  color: "var(--shell-ink)",
 };
 
 const activeLink: CSSProperties = {
   ...linkBase,
-  border: "1px solid rgba(45,212,191,0.25)",
-  background: "rgba(20,184,166,0.12)",
-  color: "#ccfbf1",
+  background: "var(--shell-active)",
+  border: "1px solid var(--shell-active-edge)",
+  boxShadow: "inset 2px 0 var(--shell-accent)",
+  color: "var(--shell-accent)",
 };
 
 const developerDetails: CSSProperties = {
-  borderTop: "1px solid rgba(148,163,184,0.14)",
-  flexBasis: "100%",
-  paddingTop: 8,
+  borderTop: "1px solid var(--shell-edge)",
+  gridColumn: "1 / -1",
+  paddingTop: 2,
 };
 
 const developerSummary: CSSProperties = {
-  color: "#94a3b8",
-  cursor: "pointer",
-  fontSize: 11,
-  fontWeight: 900,
-  marginBottom: 8,
-  textTransform: "uppercase",
+  ...summary,
+  color: "var(--shell-muted)",
+  paddingInline: 11,
 };

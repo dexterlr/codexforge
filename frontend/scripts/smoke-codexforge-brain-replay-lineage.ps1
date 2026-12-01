@@ -3,6 +3,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSDefaultParameterValues = @{} + $PSDefaultParameterValues
+$PSDefaultParameterValues["Get-Content:Encoding"] = "UTF8"
 
 function Assert-FileExists {
   param([Parameter(Mandatory = $true)][string]$Path)
@@ -95,6 +97,32 @@ Assert-Contains $commandSource "brain-replay-panel" "command center imports Brai
 Assert-Contains $commandSource "brain-lineage-panel" "command center imports BrainLineagePanel"
 Assert-Contains $commandSource "<BrainReplayPanel" "command center renders BrainReplayPanel"
 Assert-Contains $commandSource "<BrainLineagePanel" "command center renders BrainLineagePanel"
+foreach ($panelPath in $uiFiles[0..1]) {
+  Assert-NotContains (Get-Content -Raw $panelPath) "buildBrainReplayFixture" "visible replay and lineage use recorded evidence"
+}
+
+@'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const file = 'src/lib/codexforge/brain/runtime/replay/recorded-history.ts';
+const moduleUnderTest = new (require('node:module'))(file);
+const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+});
+moduleUnderTest._compile(source.outputText, file);
+const { buildRecordedBrainHistory, buildRecordedBrainLineage } = moduleUnderTest.exports;
+const graph = {
+  nodes: [['later', 3], ['unknown', 0], ['first', 1], ['standalone', 2]].map(([id, createdAt]) => ({ id, meta: { createdAt } })),
+  edges: [{ id: 'stored-link', from: 'first', to: 'later' }, { id: 'missing-endpoint', from: 'first', to: 'absent' }]
+};
+assert.deepEqual(buildRecordedBrainHistory(graph).map(node => node.id), ['first', 'standalone', 'later']);
+assert.deepEqual(buildRecordedBrainLineage(graph).edges.map(edge => edge.id), ['stored-link']);
+assert.equal(buildRecordedBrainLineage(graph).nodesById.size, 4);
+assert.deepEqual(buildRecordedBrainHistory({ nodes: [], edges: [] }), []);
+'@ | node
+if ($LASTEXITCODE -ne 0) { throw "[FAIL] Recorded replay and lineage evidence" }
+Write-Host "[PASS] Dated records replay in order and lineage uses only stored edges with known endpoints"
 Assert-Contains $tabsSource "id: `"replay`"" "mode tabs include replay"
 Assert-Contains $tabsSource "id: `"lineage`"" "mode tabs include lineage"
 Assert-Contains $typesSource '| "replay"' "types include replay"

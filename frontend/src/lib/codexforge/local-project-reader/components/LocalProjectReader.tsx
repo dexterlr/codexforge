@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   buildLocalProjectReaderSummary,
   buildProjectFileMetadata,
@@ -32,25 +32,30 @@ import { ProjectTreePanel } from "./ProjectTreePanel";
 
 type LocalProjectReaderProps = {
   initialSnapshot: ProjectReaderSnapshot | null;
-  initialSelectedPath?: string;
+  selectedPath: string;
+  onSelectPath: (path: string) => void;
   unavailableReason?: string;
 };
 
+const EMPTY_ENTRIES: ProjectReaderEntry[] = [];
+
 export function LocalProjectReader({
   initialSnapshot,
-  initialSelectedPath,
+  selectedPath,
+  onSelectPath,
   unavailableReason,
 }: LocalProjectReaderProps) {
   const [snapshot, setSnapshot] = useState<ProjectReaderSnapshot | null>(initialSnapshot);
   const [query, setQuery] = useState("");
-  const [selectedPath, setSelectedPath] = useState(initialSelectedPath ?? initialSnapshot?.entries.find((entry) => entry.type === "file")?.path ?? "");
+  const activeRead = useRef<AbortController | null>(null);
+  const activeSnapshot = useRef<AbortController | null>(null);
   const [readResponse, setReadResponse] = useState<ProjectReaderReadResponse | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
 
-  const entries = snapshot?.entries ?? [];
+  const entries = snapshot?.entries ?? EMPTY_ENTRIES;
   const tree = useMemo(() => buildProjectTree(entries), [entries]);
   const selectedEntry = useMemo(
     () => entries.find((entry) => entry.path === selectedPath && entry.type === "file") ?? null,
@@ -155,14 +160,19 @@ export function LocalProjectReader({
 
   const readSelectedFile = useCallback(async () => {
     if (!selectedPath) return;
+    activeRead.current?.abort();
+    const controller = new AbortController();
+    activeRead.current = controller;
     setLoadingPreview(true);
     setError("");
     try {
       const response = await fetch(`/api/codexforge/project/read?path=${encodeURIComponent(selectedPath)}`, {
         method: "GET",
         cache: "no-store",
+        signal: controller.signal,
       });
       const payload = (await response.json()) as ProjectReaderReadResponse | ProjectReaderApiError;
+      if (controller.signal.aborted) return;
       if (!payload.ok) {
         setReadResponse(null);
         setError(payload.error);
@@ -170,22 +180,28 @@ export function LocalProjectReader({
       }
       setReadResponse(payload);
     } catch (readError) {
+      if (controller.signal.aborted) return;
       setReadResponse(null);
       setError(readError instanceof Error ? readError.message : "Read-only preview API unavailable.");
     } finally {
-      setLoadingPreview(false);
+      if (!controller.signal.aborted) setLoadingPreview(false);
     }
   }, [selectedPath]);
 
   const refreshSnapshot = useCallback(async () => {
+    activeSnapshot.current?.abort();
+    const controller = new AbortController();
+    activeSnapshot.current = controller;
     setLoadingSnapshot(true);
     setError("");
     try {
       const response = await fetch("/api/codexforge/project/snapshot?maxResults=800", {
         method: "GET",
         cache: "no-store",
+        signal: controller.signal,
       });
       const payload = (await response.json()) as ProjectReaderSnapshot | ProjectReaderApiError;
+      if (controller.signal.aborted) return;
       if (!payload.ok) {
         setError(payload.error);
         return;
@@ -195,23 +211,33 @@ export function LocalProjectReader({
         payload.entries.find((entry) => entry.path === selectedPath && entry.type === "file")?.path ??
         payload.entries.find((entry) => entry.type === "file")?.path ??
         "";
-      setSelectedPath(nextSelected);
-      setReadResponse(null);
+      if (nextSelected !== selectedPath) {
+        onSelectPath(nextSelected);
+        setReadResponse(null);
+        if (!nextSelected) setLoadingPreview(false);
+      } else if (selectedPath) await readSelectedFile();
     } catch (snapshotError) {
-      setError(snapshotError instanceof Error ? snapshotError.message : "Read-only snapshot API unavailable.");
+      if (!controller.signal.aborted) {
+        setError(snapshotError instanceof Error ? snapshotError.message : "Read-only snapshot API unavailable.");
+      }
     } finally {
-      setLoadingSnapshot(false);
+      if (activeSnapshot.current === controller) setLoadingSnapshot(false);
     }
-  }, [selectedPath]);
+  }, [onSelectPath, readSelectedFile, selectedPath]);
 
   useEffect(() => {
     if (selectedPath) {
       void readSelectedFile();
     }
+    return () => {
+      activeRead.current?.abort();
+      activeSnapshot.current?.abort();
+    };
   }, [readSelectedFile, selectedPath]);
 
   function selectPath(path: string) {
-    setSelectedPath(path);
+    if (path === selectedPath) return;
+    onSelectPath(path);
     setReadResponse(null);
   }
 
@@ -249,10 +275,9 @@ export function LocalProjectReader({
       <ReaderResponsiveStyles />
       <section style={hero}>
         <div style={heroText}>
-          <div style={eyebrow}>Preview-safe</div>
           <h2 id="project-reader-title" style={title}>Read project files</h2>
           <p style={lede}>
-            Read-only file explorer with a readable preview, compact metadata, and copy-only Safe Patch Preview handoff.
+            Choose a file to read its contents or prepare a patch for review.
           </p>
           <p style={rootLabel}>Approved root: {snapshot.root}</p>
         </div>
@@ -297,7 +322,8 @@ export function LocalProjectReader({
         data-codexforge-files-focus-layout="file explorer inspector layout explorer 280-360 preview minmax 480 1fr inspector 300-360 code preview overflowX auto no overflowWrap anywhere no wordBreak break-word"
       >
         <div style={leftRail}>
-          <ProjectTreePanel tree={tree} selectedPath={selectedPath} onSelectPath={selectPath} />
+          <a href="#project-file-preview" style={previewLink}>Jump to file preview</a>
+          {!query.trim() && <ProjectTreePanel tree={tree} selectedPath={selectedPath} onSelectPath={selectPath} />}
           <ProjectFileList results={searchResults} selectedPath={selectedPath} onSelectPath={selectPath} />
         </div>
         <div style={mainColumn}>
@@ -334,7 +360,7 @@ export function LocalProjectReader({
 function ReaderResponsiveStyles() {
   return (
     <style>{`
-      @media (max-width: 1180px) {
+      @container project-reader (max-width: 1180px) {
         [data-codexforge-project-reader-layout] {
           grid-template-columns: minmax(240px, 320px) minmax(0, 1fr) !important;
         }
@@ -344,7 +370,7 @@ function ReaderResponsiveStyles() {
           grid-template-columns: repeat(3, minmax(0, 1fr));
         }
       }
-      @media (max-width: 760px) {
+      @container project-reader (max-width: 760px) {
         [data-codexforge-project-reader-layout] {
           grid-template-columns: minmax(0, 1fr) !important;
         }
@@ -367,6 +393,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const page: CSSProperties = {
+  container: "project-reader / inline-size",
   background: "transparent",
   color: "#f8fafc",
   display: "grid",
@@ -395,12 +422,12 @@ const heroText: CSSProperties = {
   minWidth: 0,
 };
 
-const eyebrow: CSSProperties = {
-  color: "#7dd3fc",
-  fontSize: 11,
-  fontWeight: 900,
-  letterSpacing: 0,
-  textTransform: "uppercase",
+const previewLink: CSSProperties = {
+  color: "#bfdbfe",
+  justifySelf: "start",
+  lineHeight: 1.5,
+  textDecoration: "underline",
+  textUnderlineOffset: "0.2em",
 };
 
 const title: CSSProperties = {
@@ -425,7 +452,7 @@ const lede: CSSProperties = {
 const rootLabel: CSSProperties = {
   color: "#94a3b8",
   fontFamily: "var(--font-geist-mono), ui-monospace, monospace",
-  fontSize: 11,
+  fontSize: "0.875rem",
   lineHeight: 1.45,
   margin: 0,
   overflowWrap: "anywhere",

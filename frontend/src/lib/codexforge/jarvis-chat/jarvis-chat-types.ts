@@ -1,20 +1,24 @@
+import type { GmailMessageSource } from "../work-email/work-email-types";
+
 export const JARVIS_CHAT_RECORD_VERSION = 1 as const;
 export const JARVIS_CHAT_ENVELOPE_VERSION_V1 = "codexforge.jarvis-chat.envelope.v1" as const;
 export const JARVIS_CHAT_ENVELOPE_VERSION_V2 = "codexforge.jarvis-chat.envelope.v2" as const;
 export const JARVIS_CHAT_ENVELOPE_VERSION_V3 = "codexforge.jarvis-chat.envelope.v3" as const;
 export const JARVIS_CHAT_ENVELOPE_VERSION_V4 = "codexforge.jarvis-chat.envelope.v4" as const;
-export const JARVIS_CHAT_ENVELOPE_VERSION = "codexforge.jarvis-chat.envelope.v5" as const;
+export const JARVIS_CHAT_ENVELOPE_VERSION_V5 = "codexforge.jarvis-chat.envelope.v5" as const;
+export const JARVIS_CHAT_ENVELOPE_VERSION = "codexforge.jarvis-chat.envelope.v6" as const;
 export type JarvisChatEnvelopeVersion =
   | typeof JARVIS_CHAT_ENVELOPE_VERSION_V1
   | typeof JARVIS_CHAT_ENVELOPE_VERSION_V2
   | typeof JARVIS_CHAT_ENVELOPE_VERSION_V3
   | typeof JARVIS_CHAT_ENVELOPE_VERSION_V4
+  | typeof JARVIS_CHAT_ENVELOPE_VERSION_V5
   | typeof JARVIS_CHAT_ENVELOPE_VERSION;
 
 export function isJarvisChatEnvelopeVersion(value: unknown): value is JarvisChatEnvelopeVersion {
   return value === JARVIS_CHAT_ENVELOPE_VERSION_V1 || value === JARVIS_CHAT_ENVELOPE_VERSION_V2 ||
     value === JARVIS_CHAT_ENVELOPE_VERSION_V3 || value === JARVIS_CHAT_ENVELOPE_VERSION_V4 ||
-    value === JARVIS_CHAT_ENVELOPE_VERSION;
+    value === JARVIS_CHAT_ENVELOPE_VERSION_V5 || value === JARVIS_CHAT_ENVELOPE_VERSION;
 }
 
 export const JARVIS_CHAT_DATA_ROOT_SUBDIRECTORY = "jarvis-chat" as const;
@@ -90,6 +94,7 @@ export type JarvisChatMessage = Readonly<{
   role: "user" | "assistant";
   text: string;
   textDigest: string;
+  gmailSource?: GmailMessageSource;
   createdAt: string;
 }>;
 
@@ -101,6 +106,30 @@ export type JarvisChatContextMessageReference = Readonly<{
 
 export type JarvisChatContextMode = "conversation" | "none";
 
+export type JarvisChatBrainMode = "off" | "on";
+
+export type JarvisChatBrainDecision = Readonly<{
+  route: "memory" | "local" | "teacher";
+  reason: string;
+  answer: string | null;
+  guidance: string;
+  teacherModel: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}>;
+
+export type JarvisChatBrainResultOrigin =
+  | "brain-memory"
+  | "ollama-local"
+  | "brain-teacher-guided-local";
+
+export type JarvisChatBrainRouting = Readonly<{
+  mode: "on";
+  turnKey: string;
+  decision: JarvisChatBrainDecision | null;
+  resultOrigin: JarvisChatBrainResultOrigin | null;
+}>;
+
 export type JarvisChatProviderEnvelope = Readonly<{
   envelopeVersion: JarvisChatEnvelopeVersion;
   providerVisibleRequest: string;
@@ -110,18 +139,28 @@ export type JarvisChatProviderEnvelope = Readonly<{
   omittedEarlierMessageCount: number;
 }>;
 
-export type JarvisChatRunBinding = Readonly<{
+type JarvisChatRunBindingCommon = Readonly<{
   sourceRunId: string;
   ownershipBindingId: string;
   runRevision: number;
   approvalScopeHash: string;
   requestEnvelopeDigest: string;
   providerKey: "ollama-local";
-  modelKey: "ollama-local::gpt-oss:20b";
-  runtimeModel: "gpt-oss:20b";
   dataBoundary: "local-machine";
   maximumOutputTokens: 4096;
 }>;
+
+export type JarvisChatRunBinding = JarvisChatRunBindingCommon &
+  (
+    | Readonly<{
+        modelKey: "ollama-local::gpt-oss:20b";
+        runtimeModel: "gpt-oss:20b";
+      }>
+    | Readonly<{
+        modelKey: "ollama-local::gpt-oss:120b";
+        runtimeModel: "gpt-oss:120b";
+      }>
+  );
 
 export type JarvisChatTurn = Readonly<{
   turnId: string;
@@ -137,6 +176,7 @@ export type JarvisChatTurn = Readonly<{
   safeFailureMessage: string | null;
   requestedAt: string;
   updatedAt: string;
+  brainRouting?: JarvisChatBrainRouting;
 }>;
 
 export type JarvisChatAuditEvent = Readonly<{
@@ -207,10 +247,8 @@ export type JarvisChatConversationSummary = Readonly<{
   lastMessagePreview: string;
 }>;
 
-export type JarvisChatRuntimeStatus = Readonly<{
+type JarvisChatRuntimeStatusCommon = Readonly<{
   providerKey: "ollama-local";
-  modelKey: "ollama-local::gpt-oss:20b";
-  runtimeModel: "gpt-oss:20b";
   dataBoundary: "local-machine";
   maximumOutputTokens: 4096;
   costClass: "local-no-provider-token-charge";
@@ -222,15 +260,31 @@ export type JarvisChatRuntimeStatus = Readonly<{
   providerAvailability: "not-checked";
 }>;
 
+export type JarvisChatRuntimeStatus = JarvisChatRuntimeStatusCommon &
+  (
+    | Readonly<{
+        modelKey: "ollama-local::gpt-oss:20b";
+        runtimeModel: "gpt-oss:20b";
+      }>
+    | Readonly<{
+        modelKey: "ollama-local::gpt-oss:120b";
+        runtimeModel: "gpt-oss:120b";
+      }>
+  );
+
 export type JarvisChatCreateConversationInput = Readonly<{
   message: string;
+  gmailSource?: GmailMessageSource;
+  brainMode?: JarvisChatBrainMode;
 }>;
 
 export type JarvisChatAppendTurnInput = Readonly<{
   action: "append-turn";
   expectedRevision: number;
   message: string;
+  gmailSource?: GmailMessageSource;
   contextMode: JarvisChatContextMode;
+  brainMode?: JarvisChatBrainMode;
 }>;
 
 export type JarvisChatApproveTurnInput = Readonly<{

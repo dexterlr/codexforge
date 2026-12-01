@@ -20,22 +20,24 @@ export function CommandPaletteTrigger({ onOpen }: { onOpen: () => void }) {
 
 const trigger: CSSProperties = {
   alignItems: "center",
-  border: "1px solid rgba(94,234,212,0.3)",
-  background: "linear-gradient(135deg, rgba(20,184,166,0.16), rgba(14,165,233,0.1))",
-  borderRadius: 8,
-  color: "#ecfeff",
+  border: "1px solid var(--shell-active-edge)",
+  background: "var(--shell-active)",
+  borderRadius: "var(--shell-radius)",
+  color: "var(--shell-ink)",
   cursor: "pointer",
   display: "inline-flex",
   flexWrap: "wrap",
   gap: 8,
   justifyContent: "space-between",
+  minHeight: "var(--shell-target-size)",
   minWidth: 0,
   padding: "9px 10px",
   boxShadow: "0 14px 36px rgba(20,184,166,0.08)",
 };
 
 const label: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 900,
+  fontSize: "var(--shell-text-size)",
+  fontWeight: 720,
+  lineHeight: 1.4,
   overflowWrap: "anywhere",
 };

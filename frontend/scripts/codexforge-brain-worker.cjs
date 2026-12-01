@@ -6,6 +6,18 @@ const { startChatCapture } = require("@/lib/codexforge/brain/learning/chat-captu
 const { boundThreadId } = require("@/lib/codexforge/brain/learning/development-chat.server");
 const { loadCreatorNativeFilesystem, openCreatorNativeRoot } = require("@/lib/codexforge/creator/creator-native-filesystem.server");
 const { guardRollout } = require("./codexforge-brain-rollout-watch.cjs");
+const { observeProjectChats } = require("./codexforge-brain-project-watch.cjs");
+const { enableProjectCapture, projectCaptureSince } = require("@/lib/codexforge/brain/learning/project-capture-policy.server");
+
+function pollChats(linkedId) {
+  try { require("@/lib/codexforge/brain/learning/retained-chat-memory.server").replayPendingCaptures(); }
+  catch { /* Capture retains new evidence in the local queue until the selected drive returns. */ }
+  const linkedReady = guardRollout(linkedId);
+  const project = observeProjectChats(linkedId);
+  const guarded = linkedId || project.active ? (!linkedId || linkedReady) && project.active === project.guarded : false;
+  if (project.saved) recordProgress(guarded, true);
+  return guarded;
+}
 
 function followSupervisor(native, configuredPid) {
   if (configuredPid === undefined) return;
@@ -24,7 +36,7 @@ function followSupervisor(native, configuredPid) {
     }
     try {
       // Drain a source that was deleted just as Task Scheduler stopped the wrapper.
-      guardRollout(boundThreadId());
+      pollChats(boundThreadId());
     } finally {
       process.exit(0);
     }
@@ -32,9 +44,11 @@ function followSupervisor(native, configuredPid) {
 }
 
 let lastCaptureAt;
+let refreshStartupContext;
 function recordProgress(deletionGuard, saved) {
-  if (!saved && !lastCaptureAt) return;
-  const at = saved ? new Date().toISOString() : lastCaptureAt;
+  if (saved) refreshStartupContext?.();
+  if (!saved && !lastCaptureAt && projectCaptureSince() === null) return;
+  const at = saved ? new Date().toISOString() : lastCaptureAt ?? null;
   const root = openCreatorNativeRoot([".codexforge", "brain"], "persistent");
   try {
     const file = ["worker-status.json"];
@@ -58,6 +72,9 @@ if (process.argv.length !== 2) throw new Error("The Brain worker takes no argume
 // Fail at startup so the supervisor can report a missing native build or SQLite runtime.
 require("node:sqlite");
 followSupervisor(loadCreatorNativeFilesystem(), process.env.CODEXFORGE_BRAIN_SUPERVISOR_PID);
-if (!startChatCapture({ standalone: true, onPoll: guardRollout, onProgress: recordProgress })) {
+if (process.env.CODEXFORGE_BRAIN_PROJECT_CAPTURE === "1") enableProjectCapture();
+if (projectCaptureSince() !== null) recordProgress(false, false);
+if (!startChatCapture({ standalone: true, onPoll: pollChats, onProgress: recordProgress })) {
   throw new Error("Brain capture is disabled in this runtime.");
 }
+refreshStartupContext = require("./codexforge-brain-startup-context.cjs").startStartupContext(process.cwd());

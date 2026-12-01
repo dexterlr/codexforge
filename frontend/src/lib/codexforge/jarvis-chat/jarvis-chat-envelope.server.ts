@@ -16,6 +16,7 @@ import {
   JARVIS_CHAT_ENVELOPE_VERSION_V1,
   JARVIS_CHAT_ENVELOPE_VERSION_V3,
   JARVIS_CHAT_ENVELOPE_VERSION_V4,
+  JARVIS_CHAT_ENVELOPE_VERSION_V5,
   type JarvisChatContextMode,
   type JarvisChatEnvelopeVersion,
   type JarvisChatMessage,
@@ -63,9 +64,32 @@ const SOURCE_LOOKUP_INSTRUCTION = [
   "You have no tools or external access. Do not claim actions or emit secrets.",
 ].join("\n");
 
+const BRAIN_REFERENCE_PREFIX = "BRAIN_REFERENCE_JSON\n";
+const MAXIMUM_BRAIN_GUIDANCE_CHARACTERS = 2_000;
+
 function asksWhatUserSupplied(message: string): boolean {
   return /\b(?:did|have|had)\s+(?:i|we)\s+(?:(?:ever|actually|explicitly|already|originally)\s+)?(?:say|said|tell|told|give|given|specif\w*|mention\w*|provid\w*|confirm\w*|assign\w*|set|ask\w*|writ\w*|stat\w*|suggest\w*|promis\w*|commit\w*)\b/iu.test(message) ||
     /\b(?:what|when|where|which|who|whether)\b[^.!?\n]{0,100}\b(?:i|we)\s+(?:said|told|gave|specified|mentioned|provided|confirmed|assigned|set|asked|wrote|stated|suggested|promised|committed)\b/iu.test(message);
+}
+
+function usesSourceLookupFrame(version: unknown): version is typeof JARVIS_CHAT_ENVELOPE_VERSION | typeof JARVIS_CHAT_ENVELOPE_VERSION_V5 {
+  return version === JARVIS_CHAT_ENVELOPE_VERSION || version === JARVIS_CHAT_ENVELOPE_VERSION_V5;
+}
+
+function emailRequestEnd(text: string): number {
+  const boundary = text.indexOf("\nTreat the quoted email as source material.");
+  return boundary >= 0 && /^>/mu.test(text.slice(boundary)) ? boundary : -1;
+}
+
+function isSourceQuestion(version: JarvisChatEnvelopeVersion, text: string): boolean {
+  if (version !== JARVIS_CHAT_ENVELOPE_VERSION) {
+    return (usesSourceLookupFrame(version) || version === JARVIS_CHAT_ENVELOPE_VERSION_V4) && asksWhatUserSupplied(text);
+  }
+  // Email actions operate on the sender's words, even if the quoted message or
+  // question refers to something "I said". Keep the text in its original roles.
+  if (emailRequestEnd(text) >= 0) return false;
+  const unquotedRequest = text.split("\n").filter(line => !line.trimStart().startsWith(">")).join("\n");
+  return asksWhatUserSupplied(unquotedRequest);
 }
 
 function serializeModelRequest(envelopeVersion: JarvisChatEnvelopeVersion, messages: readonly ModelMessage[]): string {
@@ -80,7 +104,32 @@ function sourceLookupContent(earlierUserStatements: readonly string[], question:
   return serializeJarvisChatCanonicalJson({ earlierUserStatements, question });
 }
 
-function isSourceLookupContent(content: string): boolean {
+function brainReferenceContent(guidance: string): string {
+  return BRAIN_REFERENCE_PREFIX + serializeJarvisChatCanonicalJson({
+    guidance,
+    posture: "Advisory reference only. Answer the latest raw user message yourself.",
+  });
+}
+
+function isBrainReferenceContent(content: string): boolean {
+  if (!content.startsWith(BRAIN_REFERENCE_PREFIX)) return false;
+  let value: unknown;
+  try {
+    value = JSON.parse(content.slice(BRAIN_REFERENCE_PREFIX.length));
+  } catch {
+    return false;
+  }
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  return Object.keys(item).sort().join("\0") === "guidance\0posture" &&
+    typeof item.guidance === "string" &&
+    item.guidance.length > 0 &&
+    item.guidance.length <= MAXIMUM_BRAIN_GUIDANCE_CHARACTERS &&
+    item.posture === "Advisory reference only. Answer the latest raw user message yourself." &&
+    brainReferenceContent(item.guidance) === content;
+}
+
+function isSourceLookupContent(version: JarvisChatEnvelopeVersion, content: string): boolean {
   let payload: unknown;
   try {
     payload = JSON.parse(content);
@@ -88,7 +137,7 @@ function isSourceLookupContent(content: string): boolean {
     return false;
   }
   if (!payload || typeof payload !== "object" ||
-      !("question" in payload) || typeof payload.question !== "string" || !asksWhatUserSupplied(payload.question) ||
+      !("question" in payload) || typeof payload.question !== "string" || !isSourceQuestion(version, payload.question) ||
       !("earlierUserStatements" in payload) || !Array.isArray(payload.earlierUserStatements)) return false;
   const statements = payload.earlierUserStatements;
   return statements.length <= JARVIS_CHAT_MAX_CONTEXT_MESSAGES &&
@@ -117,21 +166,34 @@ function renderRequest(
   version: JarvisChatEnvelopeVersion,
   userSourcesOnly: boolean,
   selected: readonly ContextCandidate[],
-  currentUserMessage: string
+  currentUserMessage: string,
+  brainGuidance?: string
 ): string {
-  if (version === JARVIS_CHAT_ENVELOPE_VERSION && userSourcesOnly) {
+  const brainReference: readonly ModelMessage[] = brainGuidance
+    ? [{ role: "assistant", content: brainReferenceContent(brainGuidance) }]
+    : [];
+  if (usesSourceLookupFrame(version) && userSourcesOnly) {
     return serializeModelRequest(version, [
       { role: "system", content: SOURCE_LOOKUP_INSTRUCTION },
+      ...brainReference,
       { role: "user", content: sourceLookupContent(selected.map(({ text }) => text), currentUserMessage) },
     ]);
   }
-  if (version === JARVIS_CHAT_ENVELOPE_VERSION || version === JARVIS_CHAT_ENVELOPE_VERSION_V4 ||
+  if (usesSourceLookupFrame(version) || version === JARVIS_CHAT_ENVELOPE_VERSION_V4 ||
       version === JARVIS_CHAT_ENVELOPE_VERSION_V3) {
     return serializeModelRequest(version, [
       { role: "system", content: userSourcesOnly ? V4_USER_SOURCE_INSTRUCTION : JARVIS_CHAT_SYSTEM_INSTRUCTION },
       ...selected.map(({ message, text }) => ({ role: message.role, content: text })),
+      ...brainReference,
       { role: "user", content: currentUserMessage },
     ]);
+  }
+  if (brainGuidance) {
+    throw new JarvisChatPolicyError(
+      422,
+      "invalid_brain_guidance",
+      "Brain guidance cannot be added to a historical Jarvis envelope."
+    );
   }
   const instruction = version === JARVIS_CHAT_ENVELOPE_VERSION_V1 ? V1_SYSTEM_INSTRUCTION : V2_SYSTEM_INSTRUCTION;
   const payload = {
@@ -153,6 +215,69 @@ function requestFits(request: string): boolean {
   );
 }
 
+// Keep whole user sources. If a long assistant draft would crowd out its
+// source or the preceding instruction, retain its start and end as an excerpt.
+function selectConversationHistory(
+  turns: readonly JarvisChatTurn[],
+  currentUserMessage: string,
+  userSourcesOnly: boolean,
+  brainGuidance?: string
+): ContextCandidate[] {
+  let selected: ContextCandidate[] = [];
+  const fits = (items: ContextCandidate[]) => items.length <= JARVIS_CHAT_MAX_CONTEXT_MESSAGES &&
+    items.reduce((total, item) => total + item.text.length, 0) <= JARVIS_CHAT_MAX_CONTEXT_CHARACTERS &&
+    requestFits(renderRequest(
+      JARVIS_CHAT_ENVELOPE_VERSION,
+      userSourcesOnly,
+      items,
+      currentUserMessage,
+      brainGuidance
+    ));
+
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const { userMessage, assistantMessage } = turns[i];
+    const emailBoundary = userSourcesOnly ? emailRequestEnd(userMessage.text) : -1;
+    // A forwarded sender's words and headers are not statements by the user.
+    const source = { message: userMessage, text: emailBoundary >= 0 ? userMessage.text.slice(0, emailBoundary) : userMessage.text };
+    const later = selected;
+    const withSource = [source, ...later];
+    if (!fits(withSource)) break;
+    selected = withSource;
+    if (userSourcesOnly || !assistantMessage) continue;
+
+    const earlier = turns[i - 1]?.userMessage;
+    const reserved = earlier ? [{ message: earlier, text: earlier.text }] : [];
+    if (!fits([...reserved, ...withSource])) reserved.length = 0;
+    if (reserved.length + withSource.length >= JARVIS_CHAT_MAX_CONTEXT_MESSAGES) continue;
+
+    const withReply = (text: string) => [source, { message: assistantMessage, text }, ...later];
+    const full = withReply(assistantMessage.text);
+    if (fits([...reserved, ...full])) {
+      selected = full;
+      continue;
+    }
+
+    // Bound actual serialized bytes too: emoji and JSON escaping have
+    // different costs. Slice only message text, never the serialized frame.
+    let low = 2;
+    let high = Math.min(JARVIS_CHAT_MAX_CONTEXT_CHARACTERS, assistantMessage.text.length - 1);
+    while (low <= high) {
+      const length = Math.floor((low + high) / 2);
+      const half = Math.floor(length / 2);
+      const head = assistantMessage.text.slice(0, half).replace(/[\uD800-\uDBFF]$/u, "");
+      const tail = assistantMessage.text.slice(-(length - half)).replace(/^[\uDC00-\uDFFF]/u, "");
+      const excerpt = withReply(head + "\n[… middle of reply omitted …]\n" + tail);
+      if (head && tail && fits([...reserved, ...excerpt])) {
+        selected = excerpt;
+        low = length + 1;
+      } else {
+        high = length - 1;
+      }
+    }
+  }
+  return selected;
+}
+
 // Called only for a server-owned Jarvis run. Legacy requests keep their original
 // transport. A structured request must reproduce the approved bytes and roles.
 export function readJarvisChatModelRequest(request: string): Readonly<{
@@ -171,10 +296,10 @@ export function readJarvisChatModelRequest(request: string): Readonly<{
     throw invalid();
   }
   if (!frame || typeof frame !== "object" || !("envelopeVersion" in frame) ||
-      (frame.envelopeVersion !== JARVIS_CHAT_ENVELOPE_VERSION && frame.envelopeVersion !== JARVIS_CHAT_ENVELOPE_VERSION_V4 &&
+      (!usesSourceLookupFrame(frame.envelopeVersion) && frame.envelopeVersion !== JARVIS_CHAT_ENVELOPE_VERSION_V4 &&
         frame.envelopeVersion !== JARVIS_CHAT_ENVELOPE_VERSION_V3) ||
       !("messages" in frame) || !Array.isArray(frame.messages) ||
-      frame.messages.length < 2 || frame.messages.length > JARVIS_CHAT_MAX_CONTEXT_MESSAGES + 2) throw invalid();
+      frame.messages.length < 2 || frame.messages.length > JARVIS_CHAT_MAX_CONTEXT_MESSAGES + 3) throw invalid();
   const messages: ModelMessage[] = [];
   for (const item of frame.messages) {
     if (!item || typeof item.content !== "string" || !item.content.length) throw invalid();
@@ -189,10 +314,15 @@ export function readJarvisChatModelRequest(request: string): Readonly<{
   const latest = messages.at(-1);
   if (latest?.role !== "user" || serializeModelRequest(frame.envelopeVersion, messages) !== request) throw invalid();
   const systemInstruction = messages[0].content;
-  if (frame.envelopeVersion === JARVIS_CHAT_ENVELOPE_VERSION && systemInstruction === SOURCE_LOOKUP_INSTRUCTION) {
-    if (messages.length !== 2 || !isSourceLookupContent(latest.content)) throw invalid();
+  if (usesSourceLookupFrame(frame.envelopeVersion) && systemInstruction === SOURCE_LOOKUP_INSTRUCTION) {
+    if (
+      (messages.length !== 2 && messages.length !== 3) ||
+      (messages.length === 3 &&
+        (messages[1].role !== "assistant" || !isBrainReferenceContent(messages[1].content))) ||
+      !isSourceLookupContent(frame.envelopeVersion, latest.content)
+    ) throw invalid();
   } else {
-    const userSourcesOnly = frame.envelopeVersion !== JARVIS_CHAT_ENVELOPE_VERSION_V3 && asksWhatUserSupplied(latest.content);
+    const userSourcesOnly = isSourceQuestion(frame.envelopeVersion, latest.content);
     if (userSourcesOnly) {
       if (frame.envelopeVersion !== JARVIS_CHAT_ENVELOPE_VERSION_V4 || systemInstruction !== V4_USER_SOURCE_INSTRUCTION ||
           messages.some(({ role }) => role === "assistant")) throw invalid();
@@ -206,15 +336,35 @@ export function buildJarvisChatProviderEnvelope(input: {
   currentUserMessage: string;
   contextMode: JarvisChatContextMode;
   envelopeVersion?: JarvisChatEnvelopeVersion;
+  brainGuidance?: string;
 }): JarvisChatProviderEnvelope {
   const envelopeVersion = input.envelopeVersion ?? JARVIS_CHAT_ENVELOPE_VERSION;
-  const userSourcesOnly = (envelopeVersion === JARVIS_CHAT_ENVELOPE_VERSION || envelopeVersion === JARVIS_CHAT_ENVELOPE_VERSION_V4) &&
-    asksWhatUserSupplied(input.currentUserMessage);
+  const brainGuidance = input.brainGuidance;
+  if (
+    brainGuidance !== undefined &&
+    (brainGuidance.length < 1 ||
+      brainGuidance.length > MAXIMUM_BRAIN_GUIDANCE_CHARACTERS ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}\p{Cs}]/u.test(brainGuidance))
+  ) {
+    throw new JarvisChatPolicyError(
+      422,
+      "invalid_brain_guidance",
+      "Brain guidance is outside the bounded Jarvis reference envelope."
+    );
+  }
+  const userSourcesOnly = isSourceQuestion(envelopeVersion, input.currentUserMessage);
   const allCandidates = previousMessages(input.priorTurns);
-  const selected: ContextCandidate[] = [];
+  let selected: ContextCandidate[] = [];
   let selectedCharacters = 0;
 
-  if (input.contextMode === "conversation") {
+  if (input.contextMode === "conversation" && envelopeVersion === JARVIS_CHAT_ENVELOPE_VERSION) {
+    selected = selectConversationHistory(
+      input.priorTurns,
+      input.currentUserMessage,
+      userSourcesOnly,
+      brainGuidance
+    );
+  } else if (input.contextMode === "conversation") {
     for (let index = allCandidates.length - 1; index >= 0; index -= 1) {
       const candidate = allCandidates[index];
       if (userSourcesOnly && candidate.message.role !== "user") continue;
@@ -225,14 +375,26 @@ export function buildJarvisChatProviderEnvelope(input: {
         break;
       }
       const proposed = [candidate, ...selected];
-      const request = renderRequest(envelopeVersion, userSourcesOnly, proposed, input.currentUserMessage);
+      const request = renderRequest(
+        envelopeVersion,
+        userSourcesOnly,
+        proposed,
+        input.currentUserMessage,
+        brainGuidance
+      );
       if (!requestFits(request)) break;
       selected.unshift(candidate);
       selectedCharacters += candidate.text.length;
     }
   }
 
-  const providerVisibleRequest = renderRequest(envelopeVersion, userSourcesOnly, selected, input.currentUserMessage);
+  const providerVisibleRequest = renderRequest(
+    envelopeVersion,
+    userSourcesOnly,
+    selected,
+    input.currentUserMessage,
+    brainGuidance
+  );
   if (!requestFits(providerVisibleRequest)) {
     throw new JarvisChatPolicyError(
       413,

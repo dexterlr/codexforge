@@ -240,7 +240,7 @@ Assert-Contains $previewRoute 'sandbox allow-scripts' "D2 preview response reinf
 Assert-Contains $previewRoute "connect-src 'none'" "D2 preview CSP blocks network connections"
 Assert-Contains $previewRoute 'X-Content-Type-Options' "D2 preview sends nosniff"
 Assert-Contains $previewRoute 'Cache-Control' "D2 preview disables caching"
-Assert-Contains $panel '<h1 id={surfaceTitleId}>Static Website/Browser App v0</h1>' "D2 standalone creator route owns one exact labelled H1"
+Assert-Contains $panel '<h1 id={surfaceTitleId}>Website Creator</h1>' "D2 standalone creator route owns one exact labelled H1"
 Assert-True ([regex]::Matches($panel, '<h1(?:\s|>)').Count -eq 1) "D2 creator panel contains exactly one H1"
 Assert-Contains $panel '<h2 id={surfaceTitleId}>Continue this Website Creator project</h2>' "D2 embedded creator uses an H2 and cannot add a second page H1"
 Assert-Contains $panel 'sandbox="allow-scripts"' "D2 iframe uses allow-scripts only"
@@ -746,7 +746,16 @@ async function runWebsiteCreatorPanelBehaviorTests() {
     jsx: createElement,
     jsxs: createElement,
   };
+  const savedProjects = ["a", "b"].map((digit) => ({
+    projectId: digit.repeat(24),
+    projectTitle: "Workshop notebook",
+    status: "ready",
+    updatedAt: "2026-08-01T12:00:00.000Z",
+    latestArtifactRevision: 1,
+  }));
+  let listCalls = 0;
   const apiMock = {
+    async listCreatorProjectSummaries() { listCalls += 1; return savedProjects; },
     buildCreatorClientIdempotencyKey() { keySequence += 1; return `component-idempotency-key-${keySequence}`; },
     async createCreatorProject(input, key) { createCalls.push({ input, key }); return createImplementation(input, key); },
     async actOnCreatorProject(projectId, input, key) {
@@ -774,6 +783,47 @@ async function runWebsiteCreatorPanelBehaviorTests() {
   try {
     delete require.cache[panelResolved];
     const { WebsiteCreatorPanel } = require(panelPath);
+    const { SavedCreatorProjects } = require(path.join(path.dirname(panelPath), "SavedCreatorProjects.tsx"));
+    activeRunner = createHookRunner();
+    activeRunner.render(WebsiteCreatorPanel);
+    activeRunner.states[3] = creatorPanelProject("ready");
+    let panel = activeRunner.render(WebsiteCreatorPanel);
+    const revisionInput = collectElements(panel, (element) => element.type === "textarea" && element.props.rows === 5)[0];
+    revisionInput.props.onChange({ target: { value: "Keep the workshop draft." } });
+    activeRunner.states[3] = creatorPanelProject("preview_available");
+    panel = activeRunner.render(WebsiteCreatorPanel);
+    const picker = collectElements(panel, (element) => element.type === SavedCreatorProjects)[0];
+    assert(picker.props.hasDraft, "preview keeps an unsent revision protected when the revision field locks");
+    activeRunner = createHookRunner();
+    const disclosure = () => SavedCreatorProjects(picker.props);
+    let details = activeRunner.render(disclosure);
+    assert(!collectElements(details, (element) => typeof element.type === "function").length && listCalls === 0,
+      "the collapsed saved-project picker does not read the project list");
+    details.props.onToggle({ currentTarget: { open: true } });
+    details = activeRunner.render(disclosure);
+    const child = collectElements(details, (element) => typeof element.type === "function")[0];
+    activeRunner = createHookRunner();
+    let pickerProps = child.props;
+    const renderPicker = () => activeRunner.render(() => child.type(pickerProps));
+    renderPicker();
+    await activeRunner.flushEffects();
+    let choices = renderPicker();
+    const select = collectElements(choices, (element) => element.type === "select")[0];
+    const optionLabels = collectElements(select, (element) => element.type === "option" && element.props.value).map(elementText);
+    assert(listCalls === 1 && new Set(optionLabels).size === 2, "same-title saved projects have distinguishable options");
+    select.props.onChange({ target: { value: savedProjects[1].projectId } });
+    const getOpenLink = (tree) => collectElements(tree, (element) => element.type === "a")[0];
+    let link = getOpenLink(renderPicker());
+    assert(link.props.href.endsWith(savedProjects[1].projectId) && link.props.target === "_blank" && link.props.rel === "noopener",
+      "opening the selected same-title project preserves the unsent draft in its tab");
+    pickerProps = { ...pickerProps, hasDraft: false };
+    link = getOpenLink(renderPicker());
+    assert(!link.props.target && link.props.href.endsWith(savedProjects[1].projectId), "opening a saved project without a draft uses the current tab");
+    pickerProps = { ...pickerProps, busy: true };
+    choices = renderPicker();
+    const busyAudit = assertDisabledControlDescriptions(choices, "saved project picker while an operation runs");
+    assert(busyAudit.disabledControls.length === 1 && !getOpenLink(choices), "a busy picker explains why switching is unavailable and removes the navigation link");
+
     const statuses = [
       "draft", "awaiting_plan_approval", "awaiting_generation_approval", "approved",
       "generating", "validating", "rejected_output", "ready", "preview_available",
@@ -925,6 +975,9 @@ async function runWebsiteCreatorPanelBehaviorTests() {
 
     activeRunner = createHookRunner();
     let tree = activeRunner.render(WebsiteCreatorPanel);
+    assert(collectElements(tree, element => element.props.id === "describe-title").length === 1, "new creator shows the project brief");
+    assert(collectElements(tree, element => element.type === "button" && element.props.disabled).length === 0, "new creator omits unavailable lifecycle actions");
+    assert(collectElements(tree, element => element.type === "details" && elementText(element).includes("Model, file limits and supported formats")).length === 1, "creator model and file limits are available in a disclosure");
     activeRunner.states[4] = true;
     tree = activeRunner.render(WebsiteCreatorPanel);
     let reviewButton = collectElements(tree, (element) => element.type === "button" && elementText(element).trim() === "Review exact creation plan")[0];

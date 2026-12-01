@@ -4,10 +4,6 @@ import { useMemo, useState, type CSSProperties } from "react";
 import type { CodexForgeBrainGraph } from "@/lib/codexforge/brain/graph";
 import {
   buildSemanticHeatmap,
-  buildSemanticTopologyFixtureContext,
-  buildSemanticTopologyFixtureEvents,
-  buildSemanticTopologyFixtureGraph,
-  buildSemanticTopologyFixtureMemory,
   selectTopologyHotspots,
   type CodexForgeBrainPanelDataAdapterResult,
   type CodexForgeSemanticHeatmapCell,
@@ -26,16 +22,7 @@ export function BrainSemanticHeatmapPanel({
   graph,
   panelData,
 }: BrainSemanticHeatmapPanelProps) {
-  const heatmap = useMemo(() => {
-    const useFixture = graph.nodes.length === 0;
-    return buildSemanticHeatmap({
-      graph: useFixture ? buildSemanticTopologyFixtureGraph() : graph,
-      events: useFixture ? buildSemanticTopologyFixtureEvents() : [],
-      cognitiveMemory: useFixture ? buildSemanticTopologyFixtureMemory() : undefined,
-      predictiveContext: useFixture ? buildSemanticTopologyFixtureContext() : undefined,
-      now: useFixture ? 1767225600000 : graph.meta.updatedAt,
-    });
-  }, [graph]);
+  const heatmap = useMemo(() => buildSemanticHeatmap({ graph, now: graph.meta.updatedAt }), [graph]);
   const hotspots = useMemo(
     () => selectTopologyHotspots(heatmap, 8) as CodexForgeSemanticHeatmapCell[],
     [heatmap]
@@ -49,11 +36,11 @@ export function BrainSemanticHeatmapPanel({
     <section data-codexforge-brain-semantic-heatmap-panel style={panelStyle}>
       <BrainSectionHeader
         eyebrow="Semantic heatmap"
-        title="Cognitive weight radar"
-        description="Deterministic topology intensity, risk, and relevance map."
+        title="Semantic heatmap"
+        description="Select a cell to inspect the records behind its calculated intensity and relevance."
         status={
           <div style={statusRowStyle}>
-            <BrainLiveDataBoundary panelId="semantic-heatmap" panelData={panelData} />
+            <BrainLiveDataBoundary panelId="semantic-heatmap" panelData={panelData} source={panelData?.source ?? "live"} status={panelData?.status ?? "ready"} />
             <BrainReadOnlyBadge label="read-only topology" />
           </div>
         }

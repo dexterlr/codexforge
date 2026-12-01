@@ -1,8 +1,15 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { openCreatorNativeRoot, type CreatorNativeRoot } from "../../creator/creator-native-filesystem.server";
+import { type CreatorNativeRoot } from "../../creator/creator-native-filesystem.server";
+import { BrainStorageUnavailable, controlSegments, localDatabase, openBrainDataRoot, storageLocation, verifiedContainer } from "./brain-storage.server";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { CODEXFORGE_PROJECT_ROOT } from "../../server-safe-paths";
 import { containsPrivateAlphaSecretLikeContent } from "../../private-alpha/private-alpha-validation";
+import { isCorrectionCue } from "./decision-change";
+import { isExitReportSubject } from "./chat-outcome-run";
+import { isCountedCheckRun } from "./counted-check-run";
 import type { ProjectMemoryEntry } from "./project-learning";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -27,7 +34,7 @@ function errorCode(error: unknown): unknown {
 
 function existingRoot(segments: string[]): CreatorNativeRoot | null {
   try {
-    return openCreatorNativeRoot(segments, "existing");
+    return openBrainDataRoot(segments, "existing");
   } catch (error) {
     if (errorCode(error) === "not_found") return null;
     throw error;
@@ -37,22 +44,42 @@ function existingRoot(segments: string[]): CreatorNativeRoot | null {
 function memoryId(id: unknown, threadId: string): id is string {
   const prefix = `codex-chat:${threadId}:`;
   return typeof id === "string" && id.startsWith(prefix) &&
-    /^(?:user|assistant):[A-Za-z0-9._-]{1,160}:(?:0|[1-9]\d{0,8})(?::v-[a-f0-9]{64})?$/u.test(id.slice(prefix.length));
+    /^(?:user|assistant|command|confirmation):[A-Za-z0-9._-]{1,160}:(?:0|[1-9]\d{0,8})(?::v-[a-f0-9]{64})?$/u.test(id.slice(prefix.length));
 }
 
 function validateEntry(value: unknown, threadId: string): asserts value is ProjectMemoryEntry {
   if (!value || typeof value !== "object") throw new Error("Invalid retained chat memory.");
   const e = value as Partial<ProjectMemoryEntry>;
-  if (Object.keys(e).length !== 8 || e.sourceType !== "codex-chat" || e.sourceId !== threadId ||
+  if (Object.keys(e).length !== 8 + Number(e.changeContextId !== undefined) + Number(e.outcomeRunId !== undefined) +
+      Number(e.changeCue !== undefined) + Number(e.countedRuns !== undefined) + Number(e.outcomeRunSubject !== undefined) ||
+      e.sourceType !== "codex-chat" || e.sourceId !== threadId ||
       !memoryId(e.id, threadId) || typeof e.at !== "string" ||
       !Number.isFinite(Date.parse(e.at)) || new Date(e.at).toISOString() !== e.at ||
       (e.kind !== "worked" && e.kind !== "did-not-work" && e.kind !== "decision") ||
-      (e.sourceLabel !== "User message" && e.sourceLabel !== "Assistant report" &&
-       e.sourceLabel !== "User-confirmed recommendation") ||
+      (e.sourceLabel !== "User message" && e.sourceLabel !== "Assistant report" && e.sourceLabel !== "Command result" && e.sourceLabel !== "Chat retelling" &&
+       e.sourceLabel !== "User-confirmed recommendation" && e.sourceLabel !== "Delegated task") ||
       (e.sourceLabel === "Assistant report") !== e.id.startsWith(`codex-chat:${threadId}:assistant:`) ||
       (e.sourceLabel === "Assistant report" && e.kind === "decision") ||
-      (e.sourceLabel === "User-confirmed recommendation" && e.kind !== "decision") ||
+      (e.sourceLabel === "Command result") !== e.id.startsWith("codex-chat:" + threadId + ":command:") ||
+      (e.sourceLabel === "Chat retelling") !== e.id.startsWith("codex-chat:" + threadId + ":confirmation:") ||
+      (e.sourceLabel === "Chat retelling" && (e.kind === "decision" || e.relatedDecisionId !== null ||
+        e.outcomeRunId !== undefined || e.countedRuns !== undefined)) ||
+      (e.sourceLabel === "Command result" && (!e.countedRuns || e.relatedDecisionId !== null ||
+        e.id !== "codex-chat:" + threadId + ":command:" + e.outcomeRunId + ":0")) ||
+      (e.countedRuns !== undefined && ((!Array.isArray(e.countedRuns) || e.countedRuns.length !== 1) ||
+        !isCountedCheckRun(e.countedRuns[0]) || e.countedRuns[0].executionId !== e.outcomeRunId ||
+        e.countedRuns[0].at > e.at || e.kind !== "worked" ||
+        (e.sourceLabel !== "Command result" && e.sourceLabel !== "Assistant report"))) ||
+      ((e.sourceLabel === "User-confirmed recommendation" || e.sourceLabel === "Delegated task") && e.kind !== "decision") ||
       (e.relatedDecisionId !== null && (!memoryId(e.relatedDecisionId, threadId) || e.kind === "decision")) ||
+      (e.outcomeRunId !== undefined && (e.kind === "decision" || typeof e.outcomeRunId !== "string" ||
+        !/^[A-Za-z0-9._-]{1,160}$/u.test(e.outcomeRunId))) ||
+      (e.outcomeRunSubject !== undefined && (!e.outcomeRunId || e.sourceLabel !== "Assistant report" ||
+        !isExitReportSubject(e.outcomeRunSubject, e.text, e.kind === "worked") || containsPrivateAlphaSecretLikeContent(e.outcomeRunSubject))) ||
+      (e.changeContextId !== undefined && (e.kind !== "decision" || !memoryId(e.changeContextId, threadId) ||
+        e.changeContextId === e.id || !e.changeContextId.startsWith(`codex-chat:${threadId}:user:`))) ||
+      (e.changeCue !== undefined && (e.kind !== "decision" || e.sourceLabel !== "User message" ||
+        typeof e.changeCue !== "string" || e.changeCue.length > 480 || !isCorrectionCue(e.changeCue))) ||
       typeof e.text !== "string" || !e.text.trim() || e.text.length > 480 ||
       /[\p{Cc}\p{Cf}\p{Cs}<>]/u.test(e.text) || containsPrivateAlphaSecretLikeContent(e.text) ||
       /\b(?:password|passphrase|api[_ -]?key|access[_ -]?token|client[_ -]?secret)\s*(?:[:=]|\bis\b)\s*\S/iu.test(e.text)) {
@@ -69,12 +96,31 @@ function variantId(entry: ProjectMemoryEntry): string {
   return `${entry.id}:v-${createHash("sha256").update(content).digest("hex")}`;
 }
 
+function enrichesCountedRun(previous: ProjectMemoryEntry, candidate: ProjectMemoryEntry): boolean {
+  const run = candidate.countedRuns?.[0];
+  if (!run) return false;
+  const saved = previous.countedRuns?.[0];
+  if (!saved) return !previous.outcomeRunId || previous.outcomeRunId === run.executionId ||
+    previous.id.includes(":assistant:" + previous.outcomeRunId + ":");
+  // Re-reading the original command may recover its printed assertion labels. A replay
+  // may only add those labels to the already verified receipt, never replace its totals.
+  return !saved.passedChecks && !!run.passedChecks?.length && saved.executionId === run.executionId &&
+    saved.threadId === run.threadId && saved.turnId === run.turnId && saved.at === run.at &&
+    saved.check === run.check && saved.passedAssertions === run.passedAssertions;
+}
+
 function newEntries(observed: readonly ProjectMemoryEntry[], saved: Map<string, ProjectMemoryEntry>): ProjectMemoryEntry[] {
   const pending: ProjectMemoryEntry[] = [];
   const decisions = new Map<string, string>();
   // The input is decision-first, so even a multi-page write publishes cited evidence in order.
   for (const entry of observed) {
     let candidate = entry;
+    if (entry.changeContextId) {
+      const { changeContextId, ...evidence } = entry;
+      const previousDecision = decisions.get(changeContextId) ??
+        (saved.get(changeContextId)?.kind === "decision" ? changeContextId : undefined);
+      candidate = previousDecision ? { ...evidence, changeContextId: previousDecision } : evidence;
+    }
     if (entry.relatedDecisionId) {
       const target = decisions.get(entry.relatedDecisionId) ??
         (saved.get(entry.relatedDecisionId)?.kind === "decision" ? entry.relatedDecisionId : null);
@@ -86,12 +132,33 @@ function newEntries(observed: readonly ProjectMemoryEntry[], saved: Map<string, 
       candidate = { ...candidate, id: variantId(candidate) };
     }
     if (entry.kind === "decision") decisions.set(entry.id, candidate.id);
-    if (!saved.has(candidate.id)) pending.push(candidate);
+    const previous = saved.get(candidate.id);
+    if (!previous) pending.push(candidate);
+    else if ((candidate.changeContextId && !previous.changeContextId) || (candidate.changeCue && !previous.changeCue)) {
+      // An earlier capture may predate context tracking, or may have seen only the final message.
+      pending.push({ ...previous,
+        ...(candidate.changeContextId && !previous.changeContextId ? { changeContextId: candidate.changeContextId } : {}),
+        ...(candidate.changeCue && !previous.changeCue ? { changeCue: candidate.changeCue } : {}),
+      });
+    } else if (enrichesCountedRun(previous, candidate)) {
+      pending.push({ ...previous, outcomeRunId: candidate.outcomeRunId, countedRuns: candidate.countedRuns });
+    } else if (candidate.outcomeRunId && (!previous.outcomeRunId || (candidate.outcomeRunId === previous.outcomeRunId &&
+        candidate.outcomeRunSubject && !previous.outcomeRunSubject))) {
+      pending.push({ ...previous, outcomeRunId: candidate.outcomeRunId,
+        ...(candidate.outcomeRunSubject ? { outcomeRunSubject: candidate.outcomeRunSubject } : {}) });
+    }
   }
   return pending;
 }
 
-function readPage(root: CreatorNativeRoot, file: string[], threadId: string, page: number): ProjectMemoryEntry[] | null {
+// A corrected historical quote may be replayed at another clause index by a newer extractor.
+// Scope the correction to the source message and the exact finding, so a new run remains eligible.
+export function retainedOutcomeCopyDigest(entry: ProjectMemoryEntry): string {
+  const message = entry.id.replace(/:\d+(?::v-[a-f0-9]{64})?$/u, "");
+  return createHash("sha256").update(JSON.stringify([message, entry.kind, entry.text])).digest("hex");
+}
+
+function readPage(root: CreatorNativeRoot, file: string[], threadId: string, page: number, copies: Set<string>): ProjectMemoryEntry[] | null {
   let bytes: Buffer;
   try {
     bytes = root.readFile(file, PAGE_BYTES);
@@ -100,6 +167,18 @@ function readPage(root: CreatorNativeRoot, file: string[], threadId: string, pag
     throw error;
   }
   const record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  // A correction may keep other findings on the page. An explicit empty marker
+  // holds its page number when there is nothing left; a missing page remains an error.
+  if (record?.correction === "discarded-non-evidence" && record.threadId === threadId && record.page === page) {
+    if (record.outcomeCopies !== undefined) {
+      if (!Array.isArray(record.outcomeCopies) || record.outcomeCopies.length > ENTRIES_PER_PAGE ||
+          !record.outcomeCopies.every((digest: unknown) => typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest))) {
+        throw new Error("Invalid retained outcome correction.");
+      }
+      for (const digest of record.outcomeCopies) copies.add(digest);
+    }
+    if (record.version === 2 && Array.isArray(record.entries) && record.entries.length === 0) return [];
+  }
   if (record?.version !== 1 || record.threadId !== threadId || record.page !== page ||
       !Array.isArray(record.entries) || !record.entries.length || record.entries.length > ENTRIES_PER_PAGE) {
     throw new Error("Invalid retained chat memory page.");
@@ -130,6 +209,9 @@ function mergePages(
   root: CreatorNativeRoot, threadId: string, observations: readonly ProjectMemoryEntry[]
 ): ProjectMemoryEntry[] {
   const saved = new Map<string, ProjectMemoryEntry>();
+  const copies = new Set<string>();
+  const isEvidence = (entry: ProjectMemoryEntry) =>
+    !copies.size || entry.kind === "decision" || !copies.has(retainedOutcomeCopyDigest(entry));
   let pending: ProjectMemoryEntry[] | null = null;
   let pendingOffset = 0;
   let contention = 0;
@@ -139,20 +221,24 @@ function mergePages(
     const file = [`pages-${bucket}`, `${page}.json`];
     let entries: ProjectMemoryEntry[] | null;
     try {
-      entries = readPage(root, file, threadId, page);
+      entries = readPage(root, file, threadId, page, copies);
       if (!entries) {
         if (hasLaterPage(root, bucket, page)) {
           // A competing writer may have published several pages after our initial read.
-          if (readPage(root, file, threadId, page)) continue;
+          if (readPage(root, file, threadId, page, copies)) continue;
           throw new Error("The retained chat archive has a missing page.");
         }
         if (pending === null) {
-          pending = newEntries(observations, saved);
+          pending = newEntries(observations.filter(isEvidence), saved);
           pendingOffset = 0;
         }
-        if (pendingOffset === pending.length) return ordered([...saved.values()]);
+        if (pendingOffset === pending.length) return ordered([...saved.values()].filter(isEvidence));
         entries = pending.slice(pendingOffset, pendingOffset + ENTRIES_PER_PAGE);
-        const bytes = Buffer.from(JSON.stringify({ version: 1, threadId, page, entries }));
+        let bytes = Buffer.from(JSON.stringify({ version: 1, threadId, page, entries }));
+        while (bytes.length > PAGE_BYTES && entries.length > 1) {
+          entries = entries.slice(0, Math.ceil(entries.length / 2));
+          bytes = Buffer.from(JSON.stringify({ version: 1, threadId, page, entries }));
+        }
         if (bytes.length > PAGE_BYTES) throw new Error("Retained chat memory page is too large.");
         root.writeAtomicExclusive(file, `.page-${randomUUID()}.tmp`, bytes);
         pendingOffset += entries.length;
@@ -169,7 +255,14 @@ function mergePages(
     }
     contention = 0;
     for (const entry of entries) {
-      if (saved.has(entry.id) || (entry.relatedDecisionId && saved.get(entry.relatedDecisionId)?.kind !== "decision")) {
+      const previous = saved.get(entry.id);
+      // A later immutable page may enrich the same evidence with its verified conversation context.
+      const addsContext = previous && (enrichesCountedRun(previous, entry) || (!previous.changeContextId && entry.changeContextId) || (!previous.changeCue && entry.changeCue) ||
+        (!previous.outcomeRunId && entry.outcomeRunId) || (!previous.outcomeRunSubject && entry.outcomeRunSubject && previous.outcomeRunId === entry.outcomeRunId)) &&
+        entry.kind === previous.kind && entry.text === previous.text && entry.at === previous.at &&
+        entry.sourceLabel === previous.sourceLabel && entry.relatedDecisionId === previous.relatedDecisionId;
+      const reference = entry.changeContextId ?? entry.relatedDecisionId;
+      if ((previous && !addsContext) || (reference && saved.get(reference)?.kind !== "decision")) {
         throw new Error("Retained chat memory page has an inconsistent evidence link or identity.");
       }
       saved.set(entry.id, entry);
@@ -178,8 +271,7 @@ function mergePages(
   }
 }
 
-/** Keep the original and each distinct edit to a learned clause, without duplicating replayed observations. */
-export function mergeRetainedChatMemory(
+function mergeObservations(
   threadId: string, observed: readonly ProjectMemoryEntry[], testSuffix?: string
 ): ProjectMemoryEntry[] {
   if (!UUID.test(threadId)) throw new Error("Invalid retained chat identity.");
@@ -190,7 +282,7 @@ export function mergeRetainedChatMemory(
     if (!observations.has(entry.id)) observations.set(entry.id, entry);
   }
   const directory = [...archiveRoot(testSuffix), threadId];
-  const root = observations.size ? openCreatorNativeRoot(directory, "persistent") : existingRoot(directory);
+  const root = observations.size ? openBrainDataRoot(directory, "persistent") : existingRoot(directory);
   if (!root) return [];
   try {
     const decisionsFirst = [...observations.values()].sort((a, b) =>
@@ -201,7 +293,66 @@ export function mergeRetainedChatMemory(
   }
 }
 
+const queueFile = path.join(CODEXFORGE_PROJECT_ROOT, ...controlSegments, "pending-capture.sqlite");
+export class BrainCaptureQueued extends Error {}
+
+function savePending(threadId: string, entries: readonly ProjectMemoryEntry[]) {
+  const payload = JSON.stringify(entries);
+  const db = localDatabase("pending-capture.sqlite");
+  try {
+    db.exec("PRAGMA busy_timeout=1200; CREATE TABLE IF NOT EXISTS captures (id INTEGER PRIMARY KEY, thread TEXT NOT NULL, digest TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(thread, digest))");
+    db.prepare("INSERT OR IGNORE INTO captures(thread,digest,payload) VALUES(?,?,?)")
+      .run(threadId, createHash("sha256").update(payload).digest("hex"), payload);
+  } finally { db.close(); }
+}
+
+/** Publish in arrival order. A crash between archive publication and acknowledgement replays the original IDs. */
+export function replayPendingCaptures() {
+  if (!existsSync(queueFile)) return;
+  const db = localDatabase("pending-capture.sqlite");
+  try {
+    db.exec("PRAGMA busy_timeout=250; PRAGMA secure_delete=ON");
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captures'").get()) return;
+    while (db.prepare("SELECT 1 FROM captures LIMIT 1").get()) {
+      db.exec("BEGIN IMMEDIATE");
+      const row = db.prepare("SELECT thread,payload,digest FROM captures ORDER BY id LIMIT 1").get();
+      if (row) {
+        if (typeof row.thread !== "string" || typeof row.payload !== "string" || createHash("sha256").update(row.payload).digest("hex") !== row.digest) {
+          throw new Error("Invalid queued Brain capture.");
+        }
+        mergeObservations(row.thread, JSON.parse(row.payload));
+        db.prepare("DELETE FROM captures WHERE thread=? AND digest=?").run(row.thread, String(row.digest));
+      }
+      db.exec("COMMIT");
+    }
+  } finally { db.close(); }
+}
+
+export function mergeRetainedChatMemory(threadId: string, observed: readonly ProjectMemoryEntry[], testSuffix?: string) {
+  if (testSuffix || !observed.length) return mergeObservations(threadId, observed, testSuffix);
+  try {
+    replayPendingCaptures();
+    return mergeObservations(threadId, observed);
+  } catch (error) {
+    // The queue accepts the same bounded project evidence as the archive; it never accepts raw chat turns.
+    if (!(error instanceof BrainStorageUnavailable || (error instanceof Error && "errcode" in error && error.errcode === 5))) {
+      // The volume may have disconnected after its identity was checked, during the native operation.
+      try { verifiedContainer(storageLocation()); }
+      catch (cause) { if (cause instanceof BrainStorageUnavailable) error = cause; }
+      if (!(error instanceof BrainStorageUnavailable)) throw error;
+    }
+    if (!UUID.test(threadId)) throw new Error("Invalid queued chat identity.");
+    for (const entry of observed) {
+      validateEntry(entry, threadId);
+      if (VARIANT_SUFFIX.test(entry.id)) throw new Error("Expected a source entry for capture.");
+    }
+    savePending(threadId, observed);
+    throw new BrainCaptureQueued("Project evidence is queued locally for the selected Brain store.");
+  }
+}
+
 export function readAllRetainedChatMemory(testSuffix?: string, excludedThreadId?: string): ProjectMemoryEntry[] {
+  if (!testSuffix) replayPendingCaptures();
   const root = existingRoot(archiveRoot(testSuffix));
   if (!root) return [];
   try {

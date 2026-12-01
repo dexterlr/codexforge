@@ -1,9 +1,7 @@
 import type {
-  CodexForgeBrainGraph,
   CodexForgeBrainNode,
   CodexForgeBrainTimestamp,
 } from "@/lib/codexforge/brain/graph/types";
-import type { CodexForgeBrainRuntimeEvent } from "@/lib/codexforge/brain/runtime/runtime-types";
 import type { CodexForgeAgentRuntimeRisk } from "@/lib/codexforge/agents/runtime/agent-types";
 import { buildPredictiveContext } from "../context";
 import {
@@ -17,6 +15,7 @@ import { prioritizeRuntimeRecommendations } from "./recommendation-prioritizer";
 import type {
   CodexForgeRecommendationBuildInput,
   CodexForgeRecommendationEvidence,
+  CodexForgeRecommendationKind,
   CodexForgeRecommendationSeverity,
   CodexForgeRecommendationStatus,
   CodexForgeRuntimeRecommendation,
@@ -339,7 +338,15 @@ export function buildTopologyRecommendations(
   if (!topology) return [];
 
   return selectTopologyHotspots(topology, 6).map((hotspot) => {
-    const kind = hotspot.kind === "file" ? "inspect-file-hotspot" : hotspot.kind === "architecture" ? "review-architecture" : "review-architecture";
+    const kindBySignal: Partial<Record<typeof hotspot.kind, CodexForgeRecommendationKind>> = {
+      file: "inspect-file-hotspot",
+      architecture: "review-architecture",
+      memory: "curate-memory",
+      contradiction: "resolve-contradiction",
+      risk: "inspect-risk",
+      execution: "verify-execution",
+    };
+    const kind = kindBySignal[hotspot.kind] ?? "plan-next-step";
     const severity = hotspot.risk >= 0.82 ? "high" : hotspot.risk >= 0.62 ? "medium" : "low";
     const weight = "weight" in hotspot ? hotspot.weight : hotspot.intensity;
     const nodeIds = "nodeIds" in hotspot ? hotspot.nodeIds : hotspot.refs.nodeIds ?? [];
@@ -357,7 +364,7 @@ export function buildTopologyRecommendations(
       score: Math.max(weight, hotspot.risk),
       createdAt: now,
       updatedAt: now,
-      reasons: ["architecture-hotspot", `topology-kind:${hotspot.kind}`],
+      reasons: ["topology-hotspot", `topology-kind:${hotspot.kind}`],
       evidence: [{
         id: `topology:${hotspot.id}`,
         label: hotspot.label,

@@ -3,6 +3,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PSDefaultParameterValues = @{} + $PSDefaultParameterValues
+$PSDefaultParameterValues["Get-Content:Encoding"] = "UTF8"
 
 function Assert-FileExists {
   param([Parameter(Mandatory = $true)][string]$Path)
@@ -125,22 +127,11 @@ Assert-Contains $uiSource "export function BrainSeedGraphPanel" "BrainSeedGraphP
 Assert-Contains $uiSource "export function BrainSeedPreview" "BrainSeedPreview is exported"
 Assert-Contains $uiSource "export function BrainOnboardingChecklist" "BrainOnboardingChecklist is exported"
 
-Assert-Contains $pageSource "BrainFirstRunOnboarding" "page-client imports/renders BrainFirstRunOnboarding"
-Assert-Contains $pageSource "handleCreateStarterGraph" "page-client contains explicit create starter graph action"
-Assert-Contains $pageSource "graph.nodes.length > 0 || graph.edges.length > 0" "page-client blocks non-empty starter graph creation"
-Assert-Contains $pageSource "saveBrainGraph(firstRunSeedPlan.graph)" "page-client uses existing graph persistence helper for starter graph"
-Assert-NotContains $pageSource "useEffect seed" "page-client does not create starter graph from effect"
-Assert-NotContains $pageSource "seed on mount" "page-client does not create starter graph on mount"
-Assert-NotContains $pageSource "auto create" "page-client does not auto create starter graph"
-
-$refreshStart = $pageSource.IndexOf("const refreshGraph = useCallback")
-$refreshEnd = $pageSource.IndexOf("useEffect(() =>", $refreshStart)
-if ($refreshStart -lt 0 -or $refreshEnd -lt $refreshStart) {
-  throw "[FAIL] Could not isolate refreshGraph block"
-}
-$refreshBlock = $pageSource.Substring($refreshStart, $refreshEnd - $refreshStart)
-Assert-NotContains $refreshBlock "firstRunSeedPlan" "refreshGraph does not reference starter graph plan"
-Assert-NotContains $refreshBlock "saveBrainGraph" "refreshGraph does not persist starter graph"
+Assert-Contains $pageSource 'graph.nodes.length === 0' "empty source has a visible first-run state"
+Assert-Contains $pageSource 'No reviewed graph nodes yet' "first run explains the empty reviewed graph"
+Assert-Contains $pageSource 'href="/memory"' "first run leads to Memory Review"
+Assert-NotContains $pageSource 'firstRunSeedPlan' "opening Brain does not plan a starter graph"
+Assert-NotContains $pageSource 'saveBrainGraph(' "opening Brain cannot persist a starter graph"
 
 Assert-NotContains $commandRegistrySource "create-starter-graph" "command palette does not directly execute seed creation"
 Assert-NotContains $commandRegistrySource "Create starter graph" "command palette has no mutation command for starter graph"

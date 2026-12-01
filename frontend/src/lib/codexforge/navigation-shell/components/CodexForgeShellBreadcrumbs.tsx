@@ -15,7 +15,7 @@ export function CodexForgeShellBreadcrumbs({
     >
       {breadcrumbs.map((item, index) => (
         <span key={`${item.href}-${index}-${item.label}`} style={crumbWrap}>
-          {index > 0 ? <span style={separator}>/</span> : null}
+          {index > 0 ? <span aria-hidden="true" style={separator}>/</span> : null}
           {index === breadcrumbs.length - 1 ? (
             <span aria-current="page" style={currentCrumb}>{item.label}</span>
           ) : (
@@ -31,32 +31,35 @@ const wrap: CSSProperties = {
   alignItems: "center",
   display: "flex",
   flexWrap: "wrap",
-  gap: 6,
+  gap: "4px 8px",
   minWidth: 0,
 };
 
 const crumbWrap: CSSProperties = {
   alignItems: "center",
   display: "inline-flex",
-  gap: 6,
+  gap: 8,
   minWidth: 0,
 };
 
 const crumb: CSSProperties = {
-  color: "#cbd5e1",
-  fontSize: 12,
-  fontWeight: 780,
-  lineHeight: 1.3,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
+  fontWeight: 550,
+  lineHeight: 1.4,
   overflowWrap: "anywhere",
-  textDecoration: "none",
+  textDecoration: "underline",
+  textUnderlineOffset: "0.2em",
 };
 
 const currentCrumb: CSSProperties = {
   ...crumb,
-  color: "#f8fafc",
+  color: "var(--shell-ink)",
+  fontWeight: 650,
+  textDecoration: "none",
 };
 
 const separator: CSSProperties = {
-  color: "rgba(148,163,184,0.42)",
-  fontSize: 12,
+  color: "var(--shell-muted)",
+  fontSize: "var(--shell-meta-size)",
 };
